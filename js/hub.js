@@ -129,6 +129,9 @@ function renderLocalesList(locales) {
           </svg>
           Gestionar Usuarios
         </button>
+        <button class="btn btn-sm btn-instagram btn-local-ig-cal" data-local-id="${local.id}" data-local-name="${local.nombre}" onclick="if(window.openInstagramCalendar){window.openInstagramCalendar('${local.id}', '${local.nombre}');}else if(window.ContentCalendar){window.ContentCalendar.open({localId:'${local.id}', localName:'${local.nombre}'});}" style="grid-column: 1 / -1; justify-content: center; font-size: 0.82rem; margin-top: 4px;">
+          📸 Gestor de Contenido Instagram
+        </button>
         ${
           isTencha || local.urlCarta
             ? `<a href="${local.urlCarta || 'https://tenchamatcheria.com/'}" target="_blank" class="btn btn-sm btn-outline" style="grid-column: 1 / -1; justify-content: center; font-size: 0.8rem; margin-top: 4px;">
@@ -154,6 +157,16 @@ function renderLocalesList(locales) {
       const localId = btn.getAttribute('data-local-id');
       const localName = btn.getAttribute('data-local-name');
       openAuditModal(localId, localName);
+    });
+  });
+
+  document.querySelectorAll('.btn-local-ig-cal').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const localId = btn.getAttribute('data-local-id');
+      const localName = btn.getAttribute('data-local-name');
+      if (window.ContentCalendar) {
+        window.ContentCalendar.open({ localId, localName });
+      }
     });
   });
 }

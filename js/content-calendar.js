@@ -1,0 +1,1706 @@
+// ==============================================================================
+// KORI FILMS CONTROL — Instagram Content Calendar & Content Manager
+// Motor de Gestión de Contenido de Redes Sociales para Restaurantes
+// ==============================================================================
+
+(function() {
+  'use strict';
+
+  const STORAGE_KEY = 'kfc_instagram_content';
+
+  // Estado interno del Calendario
+  const calendarState = {
+    currentLocalId: 'tencha',
+    currentLocalName: 'Tencha Matchería',
+    currentLocalHandle: 'tencha.matcheria',
+    currentDate: new Date(), // Mes y año en visualización
+    activeFilter: 'todos',
+    selectedPostId: null,
+    userRole: 'admin_local', // 'superadmin' | 'admin_local'
+    userEmail: '',
+    carouselSlideIndex: 0,
+    isReelMuted: true
+  };
+
+  // Inicialización de posts semilla de demostración para Tencha si no existen
+  function getSeedPosts() {
+    const today = new Date();
+    const y = today.getFullYear();
+    const m = today.getMonth();
+
+    const fmtDate = (d) => {
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${y}-${pad(m + 1)}-${pad(d)}`;
+    };
+
+    return [
+      {
+        id: 'post_seed_1',
+        localId: 'tencha',
+        tipo: 'reel',
+        fecha: fmtDate(Math.min(today.getDate() + 2, 28)),
+        hora: '18:30',
+        estado: 'pendiente',
+        titulo: 'Reel: Preparación Ceremonial Uji',
+        copy: 'El ritual del matcha no se apura, se vive 🍵✨\n\nNuestras maestras baten cada cuenco con chasen de bambú a 80°C exactos para despertar los aminoácidos y el dulzor natural de las hojas de Uji, Kioto.\n\n¿Prefieres disfrutarlo caliente o con hielo? Te leemos en comentarios 👇',
+        hashtags: '#TenchaMatcheria #MatchaCeremonial #KyotoMatcha #SantiagoCafes #MatchaLovers #ReelsChile',
+        archivos: [
+          {
+            url: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/animacion.mp4',
+            tipo: 'video',
+            thumb: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/foto.webp'
+          }
+        ],
+        notas: 'Video vertical 9:16 con audio original relajante tipo ASMR. Objetivo: destacar autenticidad y técnica tradicional japonesa.',
+        creadoPor: 'admin@korifilms.cl',
+        creadoFecha: Date.now() - 86400000,
+        aprobadoPor: null,
+        aprobadoFecha: null,
+        likesSimulados: 342
+      },
+      {
+        id: 'post_seed_2',
+        localId: 'tencha',
+        tipo: 'carrusel',
+        fecha: fmtDate(Math.min(today.getDate() + 4, 28)),
+        hora: '19:00',
+        estado: 'aprobado',
+        titulo: 'Carrusel: Trilogía Dulce de Temporada',
+        copy: 'Desliza para descubrir nuestra trilogía de repostería artesanal diseñada para maridar con tu bebida favorita 🥐🍵\n\n1️⃣ Roll Croissant Matcha con glaseado sedoso\n2️⃣ Pan de Queso horneado en el día\n3️⃣ Moka de especialidad con chocolate al 70%\n\n¿Con cuál empezarías tu tarde en Tencha? Guarda este post para tu próxima visita 🤍',
+        hashtags: '#Tencha #PasteleriaArtesanal #MatchaBar #CafeteriasSantiago #Providencia #BakeryChile',
+        archivos: [
+          {
+            url: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/03-ube-matcha-latte/foto.webp',
+            tipo: 'imagen'
+          },
+          {
+            url: 'https://tenchamatcheria.com/productos/05-sandos/04-pan-de-queso/foto.webp',
+            tipo: 'imagen'
+          },
+          {
+            url: 'https://tenchamatcheria.com/productos/03-cafe-de-especialidad/05-moka/foto.webp',
+            tipo: 'imagen'
+          }
+        ],
+        notas: 'Carrusel de 3 fotos en formato 4:5 de alta definición. Aprobado por el local para publicación en horario de mayor concurrencia.',
+        creadoPor: 'admin@korifilms.cl',
+        creadoFecha: Date.now() - 172800000,
+        aprobadoPor: 'contacto@tenchamatcheria.com',
+        aprobadoFecha: Date.now() - 3600000,
+        likesSimulados: 518
+      },
+      {
+        id: 'post_seed_3',
+        localId: 'tencha',
+        tipo: 'post',
+        fecha: fmtDate(Math.min(today.getDate() + 7, 28)),
+        hora: '12:00',
+        estado: 'pendiente',
+        titulo: 'Post: Almuerzo Sando Pulled Pork',
+        copy: 'En Tencha también hay cocina salada para tus mediodías 🥪🔥\n\nNuestro Sando de Pulled Pork cocinado a fuego lento por 12 horas, repollo morado encurtido y salsa japonesa en pan brioche de masa madre tostado a la plancha.\n\nDisponible de martes a domingo de 12:30 a 16:00 hrs.',
+        hashtags: '#SandoJapones #PulledPork #AlmuerzoSantiago #ProvidenciaGourmet #TenchaMatcheria',
+        archivos: [
+          {
+            url: 'https://tenchamatcheria.com/productos/05-sandos/02-pulled-pork/foto.webp',
+            tipo: 'imagen'
+          }
+        ],
+        notas: 'Post único de foto vertical. Busca equilibrar la percepción de la cafetería para atraer público en horario de almuerzo.',
+        creadoPor: 'admin@korifilms.cl',
+        creadoFecha: Date.now() - 43200000,
+        aprobadoPor: null,
+        aprobadoFecha: null,
+        likesSimulados: 215
+      },
+      {
+        id: 'post_seed_4',
+        localId: 'tencha',
+        tipo: 'post',
+        fecha: fmtDate(Math.max(today.getDate() - 2, 1)),
+        hora: '17:30',
+        estado: 'publicado',
+        titulo: 'Post: Cold Brew con Infusión de Matcha',
+        copy: 'Dos mundos en un solo vaso: café de especialidad de Colombia y matcha ceremonial japonés 🌿☕\n\nLigero, refrescante y con un doble boost de energía limpia sin caídas bruscas. Ideal para las tardes calurosas de Santiago.',
+        hashtags: '#ColdBrew #MatchaColdBrew #SpecialtyCoffee #TenchaMatcheria #SantiagoCafes',
+        archivos: [
+          {
+            url: 'https://tenchamatcheria.com/productos/03-cafe-de-especialidad/06-cold-brew/foto.webp',
+            tipo: 'imagen'
+          }
+        ],
+        notas: 'Publicado el miércoles pasado con excelente recepción y guardados.',
+        creadoPor: 'admin@korifilms.cl',
+        creadoFecha: Date.now() - 345600000,
+        aprobadoPor: 'contacto@tenchamatcheria.com',
+        aprobadoFecha: Date.now() - 259200000,
+        likesSimulados: 689
+      }
+    ];
+  }
+
+  // Purga de publicaciones publicadas con más de 3 meses (90 días) de antigüedad
+  function purgeOldPublishedPosts(postsList) {
+    if (!Array.isArray(postsList)) return [];
+    const ninetyDaysMs = 90 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    let changed = false;
+
+    const filtered = postsList.filter(p => {
+      if (p.estado === 'publicado') {
+        const postTimestamp = p.fecha ? new Date(p.fecha).getTime() : (p.creadoFecha || now);
+        if (!isNaN(postTimestamp) && (now - postTimestamp) > ninetyDaysMs) {
+          changed = true;
+          return false; // Eliminar post publicado tras 3 meses
+        }
+      }
+      return true;
+    });
+
+    if (changed) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+      } catch (_) {}
+    }
+    return filtered;
+  }
+
+  // Operaciones de lectura y escritura en almacenamiento local
+  function getAllPosts() {
+    let posts = null;
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        posts = JSON.parse(stored);
+      }
+    } catch (_) {}
+
+    if (!posts || !Array.isArray(posts)) {
+      posts = getSeedPosts();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
+    }
+
+    return purgeOldPublishedPosts(posts);
+  }
+
+  function getLocalPosts(localId = calendarState.currentLocalId) {
+    const all = getAllPosts();
+    return all.filter(p => p.localId === localId);
+  }
+
+  function savePost(postData) {
+    const all = getAllPosts();
+    const idx = all.findIndex(p => p.id === postData.id);
+    if (idx >= 0) {
+      all[idx] = { ...all[idx], ...postData };
+    } else {
+      all.unshift(postData);
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    return postData;
+  }
+
+  function deletePost(postId) {
+    let all = getAllPosts();
+    all = all.filter(p => p.id !== postId);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+  }
+
+  // Generación e inyección del DOM de los modales si aún no existen
+  function ensureModalsDOM() {
+    if (document.getElementById('instagram-calendar-modal')) return;
+
+    const modalHTML = `
+      <!-- MODAL 1: CALENDARIO DE CONTENIDO INSTAGRAM -->
+      <div id="instagram-calendar-modal" class="calendar-modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="calendar-modal-window">
+          <!-- Cabecera -->
+          <div class="calendar-header">
+            <div class="calendar-header-title-wrap">
+              <div class="calendar-ig-icon">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
+                  <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+                  <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
+                </svg>
+              </div>
+              <div class="calendar-title-text">
+                <h3 id="cal-modal-local-name">Gestor de Contenido — Tencha Matchería</h3>
+                <p>Planificación de publicaciones, aprobación de copys y vista previa interactiva estilo Instagram</p>
+              </div>
+            </div>
+
+            <div class="calendar-header-actions">
+              <button type="button" id="btn-export-pdf" class="btn btn-secondary" style="display:none; gap:6px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18); color:#f1f5f9;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="12" y1="18" x2="12" y2="12"></line>
+                  <line x1="9" y1="15" x2="15" y2="15"></line>
+                </svg>
+                <span>Descargar PDF Grilla</span>
+              </button>
+              <button type="button" id="btn-create-ig-post" class="btn btn-primary" style="display:none; gap:6px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                <span>Programar Nuevo Post</span>
+              </button>
+              <button type="button" class="calendar-close-btn" id="btn-close-calendar" aria-label="Cerrar calendario">✕</button>
+            </div>
+          </div>
+
+          <!-- Barra de navegación por mes y filtros de estado -->
+          <div class="calendar-toolbar">
+            <div class="calendar-nav-controls">
+              <button type="button" class="btn-cal-nav" id="cal-prev-month">❮ Mes Anterior</button>
+              <div class="calendar-current-month" id="cal-current-month-label">Noviembre 2026</div>
+              <button type="button" class="btn-cal-nav" id="cal-next-month">Siguiente Mes ❯</button>
+              <button type="button" class="btn-cal-nav" id="cal-today-btn" style="margin-left:6px;">Hoy</button>
+            </div>
+
+            <div class="calendar-filters-group">
+              <span style="font-size:0.75rem; color:#64748b; font-weight:700; text-transform:uppercase;">Filtrar:</span>
+              <button type="button" class="cal-filter-pill active" data-filter="todos" id="filter-todos">Todos (0)</button>
+              <button type="button" class="cal-filter-pill filter-pending" data-filter="pendiente" id="filter-pendiente">🟡 Por Aprobar (0)</button>
+              <button type="button" class="cal-filter-pill filter-approved" data-filter="aprobado" id="filter-aprobado">🟢 Aprobados (0)</button>
+              <button type="button" class="cal-filter-pill" data-filter="publicado" id="filter-publicado">🔵 Publicados (0)</button>
+            </div>
+          </div>
+
+          <!-- Grid del Calendario -->
+          <div class="calendar-body">
+            <div class="calendar-grid-weekdays">
+              <div class="calendar-weekday">Lunes</div>
+              <div class="calendar-weekday">Martes</div>
+              <div class="calendar-weekday">Miércoles</div>
+              <div class="calendar-weekday">Jueves</div>
+              <div class="calendar-weekday">Viernes</div>
+              <div class="calendar-weekday">Sábado</div>
+              <div class="calendar-weekday">Domingo</div>
+            </div>
+            <div class="calendar-grid-days" id="calendar-days-container">
+              <!-- Celdas de días renderizadas dinámicamente -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODAL 2: VISOR INTERACTIVO MOCKUP INSTAGRAM -->
+      <div id="instagram-post-preview-modal" class="ig-preview-modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="ig-layout-container">
+          
+          <!-- Mockup Celular / Feed Instagram -->
+          <div class="ig-phone-frame">
+            <!-- Topbar post -->
+            <div class="ig-phone-topbar">
+              <div class="ig-post-author">
+                <div class="ig-author-avatar-wrap">
+                  <img src="../assets/tencha/logo.png" alt="Avatar" class="ig-author-avatar" id="ig-preview-avatar" onerror="this.src='../assets/kori-mark.png'">
+                </div>
+                <div class="ig-author-meta">
+                  <span class="ig-author-handle">
+                    <span id="ig-preview-handle">tencha.matcheria</span>
+                    <span class="ig-verified-badge" title="Verificado">●</span>
+                  </span>
+                  <span class="ig-author-location" id="ig-preview-location">Santiago, Chile • Audio original</span>
+                </div>
+              </div>
+              <div class="ig-post-status-pill" id="ig-preview-status-pill">Por Aprobar</div>
+            </div>
+
+            <!-- Contenedor Multimedia -->
+            <div class="ig-media-box aspect-post" id="ig-media-box">
+              <!-- Renderizado de imagen, video o carrusel según formato -->
+            </div>
+
+            <!-- Barra de Acciones Instagram -->
+            <div class="ig-actions-bar">
+              <div class="ig-actions-left">
+                <button type="button" class="ig-action-btn" id="ig-btn-like" aria-label="Me gusta">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+                  </svg>
+                </button>
+                <button type="button" class="ig-action-btn" aria-label="Comentar">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+                  </svg>
+                </button>
+                <button type="button" class="ig-action-btn" aria-label="Compartir">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="22" y1="2" x2="11" y2="13"></line>
+                    <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                  </svg>
+                </button>
+              </div>
+              <button type="button" class="ig-action-btn" aria-label="Guardar">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Likes -->
+            <div class="ig-likes-text">
+              <span id="ig-preview-likes">452</span> Me gusta
+            </div>
+
+            <!-- Copy y Hashtags -->
+            <div class="ig-caption-box">
+              <span class="ig-caption-handle" id="ig-preview-caption-handle">tencha.matcheria</span>
+              <span class="ig-caption-body" id="ig-preview-caption-text">Texto del post...</span>
+              <div class="ig-caption-hashtags" id="ig-preview-hashtags">#Matcha #Santiago</div>
+            </div>
+          </div>
+
+          <!-- Panel Lateral de Acciones y Aprobación -->
+          <div class="ig-sidebar-panel">
+            <div class="ig-sidebar-header">
+              <h4 class="ig-sidebar-title">Detalles de la Publicación</h4>
+              <button type="button" class="ig-sidebar-close" id="btn-close-ig-preview" aria-label="Cerrar vista previa">✕</button>
+            </div>
+
+            <div class="ig-section-box">
+              <span class="ig-section-label">Estado de la Publicación</span>
+              <div class="ig-info-row">
+                <span>Estado actual:</span>
+                <strong id="sidebar-status-val">🟡 Por Aprobar</strong>
+              </div>
+              <div class="ig-info-row">
+                <span>Fecha programada:</span>
+                <strong id="sidebar-date-val">2026-11-28</strong>
+              </div>
+              <div class="ig-info-row">
+                <span>Formato:</span>
+                <strong id="sidebar-format-val">Reel (Video vertical)</strong>
+              </div>
+            </div>
+
+            <div class="ig-section-box" id="sidebar-copy-container">
+              <span class="ig-section-label">Copy del Post</span>
+              <div id="sidebar-copy-text" style="font-size:0.85rem; color:#f1f5f9; line-height:1.5; white-space:pre-wrap; max-height:180px; overflow-y:auto; padding-right:4px;"></div>
+              <div id="sidebar-copy-hashtags" style="font-size:0.8rem; color:#3897f0; margin-top:8px; line-height:1.4; word-break:break-word;"></div>
+            </div>
+
+            <!-- Botones de Acción según Rol -->
+            <div class="ig-approval-actions" id="ig-actions-container">
+              <!-- Inyectado dinámicamente según sea Cliente o Superadmin -->
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <!-- MODAL 3: EDITOR / CREADOR DE POST -->
+      <div id="instagram-post-editor-modal" class="post-editor-modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="post-editor-window">
+          <div class="editor-header">
+            <h3 class="editor-title" id="editor-modal-title">Programar Contenido Instagram</h3>
+            <button type="button" class="calendar-close-btn" id="btn-close-editor">✕</button>
+          </div>
+
+          <form id="ig-post-editor-form">
+            <div class="editor-body">
+              <input type="hidden" id="edit-post-id" value="">
+
+              <!-- Formato -->
+              <div id="group-format-picker">
+                <label class="form-label">Formato de Instagram</label>
+                <div class="format-picker-grid">
+                  <button type="button" class="format-choice-btn active" data-format="post" id="format-btn-post">
+                    <span style="font-size:1.3rem;">📷</span>
+                    <span>Post (1:1 / 4:5)</span>
+                  </button>
+                  <button type="button" class="format-choice-btn" data-format="reel" id="format-btn-reel">
+                    <span style="font-size:1.3rem;">🎬</span>
+                    <span>Reel (9:16)</span>
+                  </button>
+                  <button type="button" class="format-choice-btn" data-format="carrusel" id="format-btn-carrusel">
+                    <span style="font-size:1.3rem;">📑</span>
+                    <span>Carrusel (Multi)</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Título de Referencia -->
+              <div class="form-group" id="group-post-title">
+                <label for="editor-post-title" class="form-label">Título Interno de Referencia</label>
+                <input type="text" id="editor-post-title" class="form-input" placeholder="ej. Reel: Preparación Ceremonial Uji" required>
+              </div>
+
+              <!-- Fecha de Publicación -->
+              <div class="form-group" id="group-post-schedule">
+                <label for="editor-post-date" class="form-label">Fecha de Publicación</label>
+                <input type="date" id="editor-post-date" class="form-input" required>
+              </div>
+
+              <!-- Subida de Archivos Multimedia / URL -->
+              <div class="form-group" id="group-post-media">
+                <label class="form-label">Archivos Multimedia (Fotos / Videos)</label>
+                <div class="media-upload-preview-box" id="media-upload-dropzone">
+                  <span style="font-size:1.4rem;">📁</span>
+                  <div style="font-size:0.83rem; color:#cbd5e1; text-align:center;">
+                    <strong>Haz clic para seleccionar fotos o videos</strong>
+                    <div style="font-size:0.75rem; color:#64748b; margin-top:2px;">Formatos soportados: MP4, WebP, JPG, PNG</div>
+                  </div>
+                  <input type="file" id="editor-media-file-input" accept="image/*,video/*" multiple style="display:none;">
+                </div>
+                <div class="media-thumbnails-strip" id="editor-media-thumbnails"></div>
+                <div style="margin-top:6px;">
+                  <input type="text" id="editor-media-urls-manual" class="form-input" placeholder="O pega URLs separadas por coma (ej. https://.../animacion.mp4)">
+                </div>
+              </div>
+
+              <!-- Copy / Texto de la Publicación -->
+              <div class="form-group">
+                <label for="editor-post-copy" class="form-label">Texto / Copy del Post (Caption)</label>
+                <textarea id="editor-post-copy" class="form-input" rows="6" placeholder="Escribe el copy de la publicación aquí..." required style="resize:vertical;"></textarea>
+              </div>
+
+              <!-- Hashtags -->
+              <div class="form-group">
+                <label for="editor-post-hashtags" class="form-label">Hashtags</label>
+                <input type="text" id="editor-post-hashtags" class="form-input" placeholder="#TenchaMatcheria #SantiagoCafes #MatchaLover">
+              </div>
+
+              <!-- Estado de la Publicación (Superadmin) -->
+              <div class="form-group" id="group-post-status">
+                <label for="editor-post-status-select" class="form-label">Estado de Aprobación</label>
+                <select id="editor-post-status-select" class="form-select">
+                  <option value="pendiente">🟡 Pendiente de Aprobación</option>
+                  <option value="aprobado">🟢 Aprobado</option>
+                  <option value="publicado">🔵 Publicado</option>
+                  <option value="cambios">🟠 Cambios Solicitados</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="editor-footer">
+              <button type="button" class="btn btn-secondary" id="btn-cancel-editor">Cancelar</button>
+              <button type="submit" class="btn btn-primary" id="btn-submit-post">Guardar Contenido</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    document.body.insertAdjacentHTML('beforeend', modalHTML);
+
+    bindEvents();
+  }
+
+  // Enlace de eventos de los modales
+  function bindEvents() {
+    // Cerrar calendario
+    const btnCloseCal = document.getElementById('btn-close-calendar');
+    if (btnCloseCal) {
+      btnCloseCal.addEventListener('click', closeCalendar);
+    }
+
+    // Navegación meses
+    const btnPrev = document.getElementById('cal-prev-month');
+    const btnNext = document.getElementById('cal-next-month');
+    const btnToday = document.getElementById('cal-today-btn');
+
+    if (btnPrev) {
+      btnPrev.addEventListener('click', () => {
+        calendarState.currentDate.setMonth(calendarState.currentDate.getMonth() - 1);
+        renderCalendar();
+      });
+    }
+
+    if (btnNext) {
+      btnNext.addEventListener('click', () => {
+        calendarState.currentDate.setMonth(calendarState.currentDate.getMonth() + 1);
+        renderCalendar();
+      });
+    }
+
+    if (btnToday) {
+      btnToday.addEventListener('click', () => {
+        calendarState.currentDate = new Date();
+        renderCalendar();
+      });
+    }
+
+    // Filtros de estado
+    document.querySelectorAll('.cal-filter-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.cal-filter-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        calendarState.activeFilter = btn.dataset.filter;
+        renderCalendar();
+      });
+    });
+
+    // Abrir creador de post (Superadmin)
+    const btnCreate = document.getElementById('btn-create-ig-post');
+    if (btnCreate) {
+      btnCreate.addEventListener('click', () => {
+        openPostEditor(null);
+      });
+    }
+
+    // Exportar grilla a PDF (Exclusivo Superadmin)
+    const btnExportPdf = document.getElementById('btn-export-pdf');
+    if (btnExportPdf) {
+      btnExportPdf.addEventListener('click', () => {
+        exportGridToPDF();
+      });
+    }
+
+    // Cerrar visor Instagram
+    const btnClosePreview = document.getElementById('btn-close-ig-preview');
+    if (btnClosePreview) {
+      btnClosePreview.addEventListener('click', closeInstagramPreview);
+    }
+
+    // Botón Me Gusta interactivo
+    const btnLike = document.getElementById('ig-btn-like');
+    if (btnLike) {
+      btnLike.addEventListener('click', () => {
+        btnLike.classList.toggle('liked');
+        const likesEl = document.getElementById('ig-preview-likes');
+        let likes = parseInt(likesEl.textContent || '0', 10);
+        likes = btnLike.classList.contains('liked') ? likes + 1 : Math.max(0, likes - 1);
+        likesEl.textContent = likes;
+      });
+    }
+
+    // Selector de formatos en el editor
+    document.querySelectorAll('.format-choice-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.format-choice-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    // Subida de archivos
+    const dropzone = document.getElementById('media-upload-dropzone');
+    const fileInput = document.getElementById('editor-media-file-input');
+    if (dropzone && fileInput) {
+      dropzone.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', handleMediaUpload);
+    }
+
+    // Cerrar editor
+    const btnCloseEditor = document.getElementById('btn-close-editor');
+    const btnCancelEditor = document.getElementById('btn-cancel-editor');
+    if (btnCloseEditor) btnCloseEditor.addEventListener('click', closePostEditor);
+    if (btnCancelEditor) btnCancelEditor.addEventListener('click', closePostEditor);
+
+    // Envío del formulario de editor
+    const formEditor = document.getElementById('ig-post-editor-form');
+    if (formEditor) {
+      formEditor.addEventListener('submit', handleSavePostForm);
+    }
+  }
+
+  // Renderizado del calendario mensual
+  function renderCalendar() {
+    const daysContainer = document.getElementById('calendar-days-container');
+    const monthLabel = document.getElementById('cal-current-month-label');
+    if (!daysContainer || !monthLabel) return;
+
+    const date = calendarState.currentDate;
+    const year = date.getFullYear();
+    const month = date.getMonth();
+
+    const monthNames = [
+      'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+    ];
+    monthLabel.textContent = `${monthNames[month]} ${year}`;
+
+    // Actualizar nombre de local en título
+    const titleEl = document.getElementById('cal-modal-local-name');
+    if (titleEl) {
+      titleEl.textContent = `Gestor de Contenido — ${calendarState.currentLocalName}`;
+    }
+
+    // Mostrar botones exclusivos de superadmin (crear post y descargar PDF)
+    const isSuper = calendarState.userRole === 'superadmin';
+    const btnCreate = document.getElementById('btn-create-ig-post');
+    if (btnCreate) {
+      btnCreate.style.display = isSuper ? 'inline-flex' : 'none';
+    }
+    const btnExportPdf = document.getElementById('btn-export-pdf');
+    if (btnExportPdf) {
+      btnExportPdf.style.display = isSuper ? 'inline-flex' : 'none';
+    }
+
+    // Obtener posts del local
+    const posts = getLocalPosts(calendarState.currentLocalId);
+
+    // Contadores de filtros
+    const pendingCount = posts.filter(p => p.estado === 'pendiente' || p.estado === 'cambios').length;
+    const approvedCount = posts.filter(p => p.estado === 'aprobado').length;
+    const publishedCount = posts.filter(p => p.estado === 'publicado').length;
+
+    const pillTodos = document.getElementById('filter-todos');
+    const pillPend = document.getElementById('filter-pendiente');
+    const pillAppr = document.getElementById('filter-aprobado');
+    const pillPub = document.getElementById('filter-publicado');
+
+    if (pillTodos) pillTodos.textContent = `Todos (${posts.length})`;
+    if (pillPend) pillPend.textContent = `🟡 Por Aprobar (${pendingCount})`;
+    if (pillAppr) pillAppr.textContent = `🟢 Aprobados (${approvedCount})`;
+    if (pillPub) pillPub.textContent = `🔵 Publicados (${publishedCount})`;
+
+    // Filtrar posts según filtro activo
+    const filteredPosts = posts.filter(p => {
+      if (calendarState.activeFilter === 'todos') return true;
+      if (calendarState.activeFilter === 'pendiente') return p.estado === 'pendiente' || p.estado === 'cambios';
+      return p.estado === calendarState.activeFilter;
+    });
+
+    // Cálculo de días del mes
+    const firstDayIndex = new Date(year, month, 1).getDay(); // 0 = Domingo
+    // Ajustar a Lunes como día 0 (0 = Lun, 6 = Dom)
+    const adjustedFirstDay = (firstDayIndex + 6) % 7;
+
+    const lastDateOfMonth = new Date(year, month + 1, 0).getDate();
+    const lastDateOfPrevMonth = new Date(year, month, 0).getDate();
+
+    const today = new Date();
+    const isCurrentMonth = today.getFullYear() === year && today.getMonth() === month;
+
+    daysContainer.innerHTML = '';
+
+    // Días del mes anterior (padding)
+    for (let i = adjustedFirstDay; i > 0; i--) {
+      const dayNum = lastDateOfPrevMonth - i + 1;
+      const cell = document.createElement('div');
+      cell.className = 'calendar-day-cell other-month';
+      cell.innerHTML = `
+        <div class="day-header">
+          <span class="day-number">${dayNum}</span>
+        </div>
+      `;
+      daysContainer.appendChild(cell);
+    }
+
+    // Días del mes actual
+    for (let day = 1; day <= lastDateOfMonth; day++) {
+      const pad = (n) => String(n).padStart(2, '0');
+      const dateStr = `${year}-${pad(month + 1)}-${pad(day)}`;
+      const dayPosts = filteredPosts.filter(p => p.fecha === dateStr);
+      const isToday = isCurrentMonth && today.getDate() === day;
+
+      const cell = document.createElement('div');
+      cell.className = `calendar-day-cell ${isToday ? 'today' : ''}`;
+      cell.dataset.date = dateStr;
+
+      let postsHTML = '';
+      if (dayPosts.length > 0) {
+        postsHTML = dayPosts.map(post => {
+          let typeIcon = '📷';
+          if (post.tipo === 'reel') typeIcon = '🎬';
+          if (post.tipo === 'carrusel') typeIcon = '📑';
+
+          let statusText = 'Por aprobar';
+          if (post.estado === 'aprobado') {
+            statusText = 'Aprobado';
+          } else if (post.estado === 'publicado') {
+            statusText = 'Publicado';
+          } else if (post.estado === 'cambios') {
+            statusText = 'Cambios';
+          }
+
+          const firstMedia = post.archivos && post.archivos[0] ? post.archivos[0] : null;
+          const thumbUrl = firstMedia ? (firstMedia.thumb || firstMedia.url) : '../assets/kori-mark.png';
+
+          return `
+            <div class="cal-post-thumb-item status-post-${post.estado}" draggable="true" data-post-id="${post.id}" title="${post.titulo} • ${statusText}">
+              <img class="cal-post-thumb-img" src="${thumbUrl}" alt="Thumbnail" onerror="this.src='../assets/kori-mark.png'">
+              <div class="cal-post-status-pill pill-${post.estado}">
+                <span>${typeIcon}</span>
+                <span>${statusText}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      cell.innerHTML = `
+        <div class="day-header">
+          <span class="day-number">${day}</span>
+          ${calendarState.userRole === 'superadmin' ? `<button type="button" class="day-add-btn" data-date="${dateStr}" title="Programar en este día">+</button>` : ''}
+        </div>
+        <div class="day-posts-thumbs-wrap">
+          ${postsHTML}
+        </div>
+      `;
+
+      daysContainer.appendChild(cell);
+    }
+
+    // Drag & Drop y Click para cada miniatura de post
+    let isDragging = false;
+
+    daysContainer.querySelectorAll('.cal-post-thumb-item').forEach(item => {
+      item.addEventListener('dragstart', (e) => {
+        isDragging = true;
+        item.classList.add('is-dragging');
+        e.dataTransfer.setData('text/plain', item.dataset.postId);
+        e.dataTransfer.effectAllowed = 'move';
+      });
+
+      item.addEventListener('dragend', () => {
+        item.classList.remove('is-dragging');
+        setTimeout(() => { isDragging = false; }, 80);
+      });
+
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (isDragging) return;
+        const postId = item.dataset.postId;
+        openInstagramPreview(postId);
+      });
+    });
+
+    // Zonas de Drop: cada celda de día
+    daysContainer.querySelectorAll('.calendar-day-cell').forEach(cell => {
+      if (cell.classList.contains('other-month')) return;
+
+      cell.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        cell.classList.add('drag-over');
+      });
+
+      cell.addEventListener('dragleave', (e) => {
+        if (!cell.contains(e.relatedTarget)) {
+          cell.classList.remove('drag-over');
+        }
+      });
+
+      cell.addEventListener('drop', (e) => {
+        e.preventDefault();
+        cell.classList.remove('drag-over');
+        const postId = e.dataTransfer.getData('text/plain');
+        const targetDate = cell.dataset.date;
+
+        if (postId && targetDate) {
+          const post = getLocalPosts().find(p => p.id === postId);
+          if (post && post.fecha !== targetDate) {
+            post.fecha = targetDate;
+            post.modificadoFecha = Date.now();
+            savePost(post);
+            renderCalendar();
+            showCalendarToast(`Publicación reprogramada al ${targetDate} 📅`, 'success');
+          }
+        }
+      });
+    });
+
+    // Click en botón + de cada celda (superadmin)
+    daysContainer.querySelectorAll('.day-add-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const targetDate = btn.dataset.date;
+        openPostEditor(null, targetDate);
+      });
+    });
+  }
+
+  // ==============================================================================
+  // VISTA PREVIA INSTAGRAM MOCKUP
+  // ==============================================================================
+
+  function openInstagramPreview(postId) {
+    const post = getLocalPosts().find(p => p.id === postId);
+    if (!post) return;
+
+    calendarState.selectedPostId = postId;
+    calendarState.carouselSlideIndex = 0;
+    calendarState.isReelMuted = true;
+
+    lockBackgroundScroll();
+
+    const modal = document.getElementById('instagram-post-preview-modal');
+    if (!modal) return;
+
+    // Metadatos
+    const handleEl = document.getElementById('ig-preview-handle');
+    const captionHandleEl = document.getElementById('ig-preview-caption-handle');
+    const avatarEl = document.getElementById('ig-preview-avatar');
+    const statusPillEl = document.getElementById('ig-preview-status-pill');
+    const mediaBox = document.getElementById('ig-media-box');
+    const captionTextEl = document.getElementById('ig-preview-caption-text');
+    const hashtagsEl = document.getElementById('ig-preview-hashtags');
+    const likesEl = document.getElementById('ig-preview-likes');
+
+    // Sidebar
+    const sideStatus = document.getElementById('sidebar-status-val');
+    const sideDate = document.getElementById('sidebar-date-val');
+    const sideFormat = document.getElementById('sidebar-format-val');
+    const sideCopy = document.getElementById('sidebar-copy-text');
+    const sideHashtags = document.getElementById('sidebar-copy-hashtags');
+    const actionsContainer = document.getElementById('ig-actions-container');
+
+    const handle = calendarState.currentLocalHandle || 'tencha.matcheria';
+    if (handleEl) handleEl.textContent = handle;
+    if (captionHandleEl) captionHandleEl.textContent = handle;
+
+    // Avatar según local
+    if (avatarEl) {
+      if (calendarState.currentLocalId === 'tencha') {
+        avatarEl.src = '../assets/tencha/logo.png';
+      } else {
+        avatarEl.src = '../assets/kori-mark.png';
+      }
+    }
+
+    // Status pill
+    if (statusPillEl) {
+      if (post.estado === 'aprobado') {
+        statusPillEl.textContent = '🟢 Aprobado';
+        statusPillEl.className = 'ig-post-status-pill badge-aprobado';
+      } else if (post.estado === 'publicado') {
+        statusPillEl.textContent = '🔵 Publicado';
+        statusPillEl.className = 'ig-post-status-pill badge-publicado';
+      } else if (post.estado === 'cambios') {
+        statusPillEl.textContent = '🟠 Cambios Solicitados';
+        statusPillEl.className = 'ig-post-status-pill badge-cambios';
+      } else {
+        statusPillEl.textContent = '🟡 Por Aprobar';
+        statusPillEl.className = 'ig-post-status-pill badge-pendiente';
+      }
+    }
+
+    // Caption y Hashtags en el teléfono
+    if (captionTextEl) captionTextEl.textContent = post.copy || '';
+    if (hashtagsEl) hashtagsEl.textContent = post.hashtags || '';
+    if (likesEl) likesEl.textContent = post.likesSimulados || '420';
+
+    // Formato
+    let formatLabel = '📷 Post';
+    if (post.tipo === 'reel') formatLabel = '🎬 Reel';
+    if (post.tipo === 'carrusel') formatLabel = '📑 Carrusel';
+
+    // Sidebar info
+    if (sideStatus) sideStatus.textContent = statusPillEl ? statusPillEl.textContent : post.estado;
+    if (sideDate) sideDate.textContent = post.fecha || '';
+    if (sideFormat) sideFormat.textContent = formatLabel;
+    if (sideCopy) sideCopy.textContent = post.copy || 'Sin texto asignado.';
+    if (sideHashtags) sideHashtags.textContent = post.hashtags || '';
+
+    // Renderizado Multimedia según formato
+    mediaBox.className = `ig-media-box ${post.tipo === 'reel' ? 'aspect-reel' : 'aspect-post'}`;
+    mediaBox.innerHTML = '';
+
+    const archivos = post.archivos && post.archivos.length > 0 ? post.archivos : [{ url: '../assets/kori-mark.png', tipo: 'imagen' }];
+
+    if (post.tipo === 'reel') {
+      const vid = archivos[0];
+      mediaBox.innerHTML = `
+        <div class="ig-reel-overlay-badge">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+          <span>Reel</span>
+        </div>
+        <video class="ig-media-video" id="ig-active-video" src="${vid.url}" playsinline loop autoplay muted></video>
+        <button type="button" class="ig-reel-sound-toggle" id="btn-toggle-sound" title="Activar/Silenciar Audio">
+          <span id="sound-icon">🔇</span>
+        </button>
+      `;
+
+      const videoEl = mediaBox.querySelector('#ig-active-video');
+      const soundBtn = mediaBox.querySelector('#btn-toggle-sound');
+      const soundIcon = mediaBox.querySelector('#sound-icon');
+
+      if (soundBtn && videoEl) {
+        soundBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          calendarState.isReelMuted = !calendarState.isReelMuted;
+          videoEl.muted = calendarState.isReelMuted;
+          soundIcon.textContent = calendarState.isReelMuted ? '🔇' : '🔊';
+        });
+      }
+
+      if (videoEl) {
+        videoEl.addEventListener('click', () => {
+          if (videoEl.paused) videoEl.play();
+          else videoEl.pause();
+        });
+      }
+
+    } else if (post.tipo === 'carrusel') {
+      const slidesHTML = archivos.map(item => `
+        <div class="ig-carousel-slide">
+          ${item.tipo === 'video' ? `<video src="${item.url}" playsinline loop autoplay muted></video>` : `<img src="${item.url}" alt="Slide">`}
+        </div>
+      `).join('');
+
+      const dotsHTML = archivos.map((_, i) => `<span class="ig-dot ${i === 0 ? 'active' : ''}"></span>`).join('');
+
+      mediaBox.innerHTML = `
+        <div class="ig-carousel-counter" id="ig-carousel-counter">1/${archivos.length}</div>
+        <div class="ig-carousel-slides-wrap" id="ig-slides-wrap">
+          ${slidesHTML}
+        </div>
+        ${archivos.length > 1 ? `
+          <button type="button" class="ig-carousel-arrow arrow-prev" id="btn-carousel-prev" style="display:none;">❮</button>
+          <button type="button" class="ig-carousel-arrow arrow-next" id="btn-carousel-next">❯</button>
+          <div class="ig-carousel-dots" id="ig-carousel-dots-wrap">${dotsHTML}</div>
+        ` : ''}
+      `;
+
+      setupCarouselControls(archivos.length);
+
+    } else {
+      // Post simple (Foto)
+      const img = archivos[0];
+      mediaBox.innerHTML = `
+        <img class="ig-media-img" src="${img.url}" alt="${post.titulo}">
+      `;
+    }
+
+    // Acciones disponibles en sidebar según Rol
+    if (actionsContainer) {
+      const isSuper = calendarState.userRole === 'superadmin';
+
+      if (isSuper) {
+        // Superadmin: Puede editar todo, aprobar, publicar o eliminar
+        actionsContainer.innerHTML = `
+          <button type="button" class="btn-approve-post" id="btn-action-approve">
+            ✓ ${post.estado === 'aprobado' ? 'Aprobado ✓' : 'Aprobar Publicación'}
+          </button>
+          <button type="button" class="btn-edit-copy" id="btn-action-edit-all">
+            ✏️ Editar Post Completo
+          </button>
+          ${post.estado !== 'publicado' ? `
+            <button type="button" class="btn-edit-copy" id="btn-action-publish" style="background:rgba(59,130,246,0.18); border-color:#3b82f6; color:#93c5fd;">
+              🚀 Marcar como Publicado
+            </button>
+          ` : ''}
+          <button type="button" class="btn-delete-post" id="btn-action-delete">
+            🗑️ Eliminar Publicación
+          </button>
+        `;
+      } else {
+        // Cliente (admin_local): Puede aprobar, editar copy o solicitar cambios
+        actionsContainer.innerHTML = `
+          ${post.estado !== 'aprobado' ? `
+            <button type="button" class="btn-approve-post" id="btn-action-approve">
+              ✓ Aprobar Publicación
+            </button>
+          ` : `
+            <div style="background:rgba(16,185,129,0.15); border:1px solid #10b981; color:#34d399; font-weight:700; text-align:center; padding:10px; border-radius:10px;">
+              ✓ Esta publicación ya fue aprobada por el restaurante
+            </div>
+          `}
+          <button type="button" class="btn-edit-copy" id="btn-action-edit-copy">
+            ✏️ Editar Texto / Copy
+          </button>
+          <button type="button" class="btn-request-changes" id="btn-action-request-changes">
+            💬 Solicitar Cambios a Kori Films
+          </button>
+        `;
+      }
+
+      // Conexión de handlers
+      const btnApprove = document.getElementById('btn-action-approve');
+      if (btnApprove) {
+        btnApprove.addEventListener('click', () => {
+          approvePost(postId);
+        });
+      }
+
+      const btnEditCopy = document.getElementById('btn-action-edit-copy');
+      if (btnEditCopy) {
+        btnEditCopy.addEventListener('click', () => {
+          openPostEditor(postId, null, true); // Modo sólo copy
+        });
+      }
+
+      const btnEditAll = document.getElementById('btn-action-edit-all');
+      if (btnEditAll) {
+        btnEditAll.addEventListener('click', () => {
+          openPostEditor(postId, null, false); // Modo completo
+        });
+      }
+
+      const btnReqChanges = document.getElementById('btn-action-request-changes');
+      if (btnReqChanges) {
+        btnReqChanges.addEventListener('click', () => {
+          const notes = prompt('Ingresa los cambios o comentarios que deseas solicitar a Kori Films:', post.notas || '');
+          if (notes !== null) {
+            requestChanges(postId, notes);
+          }
+        });
+      }
+
+      const btnPublish = document.getElementById('btn-action-publish');
+      if (btnPublish) {
+        btnPublish.addEventListener('click', () => {
+          publishPost(postId);
+        });
+      }
+
+      const btnDelete = document.getElementById('btn-action-delete');
+      if (btnDelete) {
+        btnDelete.addEventListener('click', () => {
+          if (confirm(`¿Estás seguro de que deseas eliminar la publicación "${post.titulo}"?`)) {
+            deletePost(postId);
+            closeInstagramPreview();
+            renderCalendar();
+            showCalendarToast('Publicación eliminada correctamente', 'info');
+          }
+        });
+      }
+    }
+
+    modal.classList.remove('hidden');
+  }
+
+  function setupCarouselControls(totalSlides) {
+    const wrap = document.getElementById('ig-slides-wrap');
+    const prevBtn = document.getElementById('btn-carousel-prev');
+    const nextBtn = document.getElementById('btn-carousel-next');
+    const counter = document.getElementById('ig-carousel-counter');
+    const dotsWrap = document.getElementById('ig-carousel-dots-wrap');
+
+    if (!wrap) return;
+
+    const updateCarousel = () => {
+      wrap.style.transform = `translateX(-${calendarState.carouselSlideIndex * 100}%)`;
+      if (counter) counter.textContent = `${calendarState.carouselSlideIndex + 1}/${totalSlides}`;
+      if (prevBtn) prevBtn.style.display = calendarState.carouselSlideIndex > 0 ? 'flex' : 'none';
+      if (nextBtn) nextBtn.style.display = calendarState.carouselSlideIndex < totalSlides - 1 ? 'flex' : 'none';
+
+      if (dotsWrap) {
+        const dots = dotsWrap.querySelectorAll('.ig-dot');
+        dots.forEach((dot, idx) => {
+          dot.classList.toggle('active', idx === calendarState.carouselSlideIndex);
+        });
+      }
+    };
+
+    if (prevBtn) {
+      prevBtn.addEventListener('click', () => {
+        if (calendarState.carouselSlideIndex > 0) {
+          calendarState.carouselSlideIndex--;
+          updateCarousel();
+        }
+      });
+    }
+
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        if (calendarState.carouselSlideIndex < totalSlides - 1) {
+          calendarState.carouselSlideIndex++;
+          updateCarousel();
+        }
+      });
+    }
+  }
+
+  function lockBackgroundScroll() {
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+  }
+
+  function unlockBackgroundScroll() {
+    document.body.style.overflow = '';
+    document.documentElement.style.overflow = '';
+  }
+
+  function closeInstagramPreview() {
+    const modal = document.getElementById('instagram-post-preview-modal');
+    if (modal) modal.classList.add('hidden');
+
+    const videoEl = document.getElementById('ig-active-video');
+    if (videoEl) {
+      videoEl.pause();
+      videoEl.removeAttribute('src');
+      videoEl.load();
+    }
+
+    const calModal = document.getElementById('instagram-calendar-modal');
+    if (!calModal || calModal.classList.contains('hidden')) {
+      unlockBackgroundScroll();
+    }
+  }
+
+  // ==============================================================================
+  // ACCIONES DE APROBACIÓN Y CAMBIOS
+  // ==============================================================================
+
+  function approvePost(postId) {
+    const post = getLocalPosts().find(p => p.id === postId);
+    if (!post) return;
+
+    post.estado = 'aprobado';
+    post.aprobadoPor = calendarState.userEmail || (calendarState.userRole === 'superadmin' ? 'superadmin' : 'admin_local');
+    post.aprobadoFecha = Date.now();
+
+    savePost(post);
+    renderCalendar();
+    openInstagramPreview(postId);
+    showCalendarToast('¡Publicación aprobada exitosamente! ✓', 'success');
+  }
+
+  function requestChanges(postId, notes) {
+    const post = getLocalPosts().find(p => p.id === postId);
+    if (!post) return;
+
+    post.estado = 'cambios';
+    post.notas = notes;
+
+    savePost(post);
+    renderCalendar();
+    openInstagramPreview(postId);
+    showCalendarToast('Cambios solicitados enviados a Kori Films 💬', 'warning');
+  }
+
+  function publishPost(postId) {
+    const post = getLocalPosts().find(p => p.id === postId);
+    if (!post) return;
+
+    post.estado = 'publicado';
+    savePost(post);
+    renderCalendar();
+    openInstagramPreview(postId);
+    showCalendarToast('Marcado como Publicado en Instagram 🚀', 'success');
+  }
+
+  // ==============================================================================
+  // EDITOR / CREADOR DE POST
+  // ==============================================================================
+
+  let tempUploadedMedia = [];
+
+  function openPostEditor(postId = null, prefillDate = null, onlyCopyMode = false) {
+    const modal = document.getElementById('instagram-post-editor-modal');
+    if (!modal) return;
+
+    lockBackgroundScroll();
+
+    const idInput = document.getElementById('edit-post-id');
+    const titleInput = document.getElementById('editor-post-title');
+    const dateInput = document.getElementById('editor-post-date');
+    const copyInput = document.getElementById('editor-post-copy');
+    const hashtagsInput = document.getElementById('editor-post-hashtags');
+    const statusSelect = document.getElementById('editor-post-status-select');
+    const urlsInput = document.getElementById('editor-media-urls-manual');
+    const modalTitle = document.getElementById('editor-modal-title');
+
+    // Grupos que se pueden ocultar en modo "Sólo Copy"
+    const groupFormat = document.getElementById('group-format-picker');
+    const groupTitle = document.getElementById('group-post-title');
+    const groupSchedule = document.getElementById('group-post-schedule');
+    const groupMedia = document.getElementById('group-post-media');
+    const groupStatus = document.getElementById('group-post-status');
+
+    tempUploadedMedia = [];
+
+    if (onlyCopyMode) {
+      if (modalTitle) modalTitle.textContent = 'Editar Texto y Copy del Post';
+      if (groupFormat) groupFormat.style.display = 'none';
+      if (groupTitle) groupTitle.style.display = 'none';
+      if (groupSchedule) groupSchedule.style.display = 'none';
+      if (groupMedia) groupMedia.style.display = 'none';
+      if (groupStatus) groupStatus.style.display = 'none';
+    } else {
+      if (modalTitle) modalTitle.textContent = postId ? 'Editar Publicación' : 'Programar Nuevo Contenido';
+      if (groupFormat) groupFormat.style.display = 'block';
+      if (groupTitle) groupTitle.style.display = 'block';
+      if (groupSchedule) groupSchedule.style.display = 'block';
+      if (groupMedia) groupMedia.style.display = 'block';
+      if (groupStatus) groupStatus.style.display = calendarState.userRole === 'superadmin' ? 'block' : 'none';
+    }
+
+    if (postId) {
+      const post = getLocalPosts().find(p => p.id === postId);
+      if (post) {
+        if (idInput) idInput.value = post.id;
+        if (titleInput) titleInput.value = post.titulo || '';
+        if (dateInput) dateInput.value = post.fecha || '';
+        if (copyInput) copyInput.value = post.copy || '';
+        if (hashtagsInput) hashtagsInput.value = post.hashtags || '';
+        if (statusSelect) statusSelect.value = post.estado || 'pendiente';
+
+        // Formato activo
+        document.querySelectorAll('.format-choice-btn').forEach(btn => {
+          btn.classList.toggle('active', btn.dataset.format === (post.tipo || 'post'));
+        });
+
+        // Archivos
+        if (post.archivos && Array.isArray(post.archivos)) {
+          tempUploadedMedia = [...post.archivos];
+          renderMediaThumbnails();
+          if (urlsInput) {
+            urlsInput.value = post.archivos.map(a => a.url).join(', ');
+          }
+        }
+      }
+    } else {
+      // Nuevo post
+      if (idInput) idInput.value = '';
+      if (titleInput) titleInput.value = '';
+      if (dateInput) dateInput.value = prefillDate || new Date().toISOString().split('T')[0];
+      if (copyInput) copyInput.value = '';
+      if (hashtagsInput) hashtagsInput.value = `#${calendarState.currentLocalHandle.replace(/\./g, '')} #SantiagoCafes #GastronomiaChile`;
+      if (statusSelect) statusSelect.value = 'pendiente';
+      if (urlsInput) urlsInput.value = '';
+
+      document.querySelectorAll('.format-choice-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.format === 'post');
+      });
+
+      // Default sample media
+      tempUploadedMedia = [{ url: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/foto.webp', tipo: 'imagen' }];
+      renderMediaThumbnails();
+    }
+
+    modal.classList.remove('hidden');
+  }
+
+  function closePostEditor() {
+    const modal = document.getElementById('instagram-post-editor-modal');
+    if (modal) modal.classList.add('hidden');
+
+    const calModal = document.getElementById('instagram-calendar-modal');
+    if (!calModal || calModal.classList.contains('hidden')) {
+      unlockBackgroundScroll();
+    }
+  }
+
+  // Reducir y optimizar imagen a calidad web ligera (max 1080px, WebP 80%) y descartar original
+  function compressImageToWebQuality(file, maxDimension = 1080, quality = 0.8) {
+    return new Promise((resolve) => {
+      if (file.type.startsWith('video')) {
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          resolve({
+            url: event.target.result,
+            tipo: 'video'
+          });
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        img.onload = () => {
+          let { width, height } = img;
+          if (width > maxDimension || height > maxDimension) {
+            if (width > height) {
+              height = Math.round((height * maxDimension) / width);
+              width = maxDimension;
+            } else {
+              width = Math.round((width * maxDimension) / height);
+              height = maxDimension;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+
+          // WebP comprimido de alta definición optimizado para la web
+          const compressedDataUrl = canvas.toDataURL('image/webp', quality);
+          resolve({
+            url: compressedDataUrl,
+            tipo: 'imagen'
+          });
+        };
+        img.src = event.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleMediaUpload(e) {
+    const files = Array.from(e.target.files);
+    if (!files || files.length === 0) return;
+
+    showCalendarToast('Optimizando archivos a calidad web...', 'info');
+
+    for (const file of files) {
+      try {
+        const item = await compressImageToWebQuality(file);
+        tempUploadedMedia.push(item);
+      } catch (err) {
+        console.error('Error al optimizar archivo:', err);
+      }
+    }
+    renderMediaThumbnails();
+    e.target.value = ''; // Descartar archivo original liberando memoria
+  }
+
+  function renderMediaThumbnails() {
+    const strip = document.getElementById('editor-media-thumbnails');
+    if (!strip) return;
+
+    if (tempUploadedMedia.length === 0) {
+      strip.innerHTML = '';
+      return;
+    }
+
+    strip.innerHTML = tempUploadedMedia.map((m, idx) => `
+      <div style="position:relative; display:inline-block;">
+        ${m.tipo === 'video' ? `
+          <video src="${m.url}" class="media-thumb-item" muted></video>
+          <span style="position:absolute; bottom:2px; right:4px; font-size:10px; background:rgba(0,0,0,0.7); padding:1px 4px; border-radius:3px;">🎬</span>
+        ` : `
+          <img src="${m.url}" class="media-thumb-item" alt="Thumb">
+        `}
+        <button type="button" onclick="window.ContentCalendar.removeMediaItem(${idx})" style="position:absolute; top:-4px; right:-4px; background:#ef4444; color:#fff; border:none; width:18px; height:18px; border-radius:50%; font-size:10px; cursor:pointer;">✕</button>
+      </div>
+    `).join('');
+  }
+
+  function handleSavePostForm(e) {
+    e.preventDefault();
+
+    const idInput = document.getElementById('edit-post-id');
+    const titleInput = document.getElementById('editor-post-title');
+    const dateInput = document.getElementById('editor-post-date');
+    const copyInput = document.getElementById('editor-post-copy');
+    const hashtagsInput = document.getElementById('editor-post-hashtags');
+    const statusSelect = document.getElementById('editor-post-status-select');
+    const urlsInput = document.getElementById('editor-media-urls-manual');
+
+    const activeFormatBtn = document.querySelector('.format-choice-btn.active');
+    const format = activeFormatBtn ? activeFormatBtn.dataset.format : 'post';
+
+    const postId = (idInput && idInput.value.trim()) || ('post_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6));
+
+    // Si ingresaron URLs manuales, combinarlas
+    if (urlsInput && urlsInput.value.trim()) {
+      const urls = urlsInput.value.split(',').map(s => s.trim()).filter(Boolean);
+      urls.forEach(u => {
+        if (!tempUploadedMedia.some(m => m.url === u)) {
+          tempUploadedMedia.push({
+            url: u,
+            tipo: u.endsWith('.mp4') ? 'video' : 'imagen'
+          });
+        }
+      });
+    }
+
+    if (tempUploadedMedia.length === 0) {
+      tempUploadedMedia.push({
+        url: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/foto.webp',
+        tipo: 'imagen'
+      });
+    }
+
+    const postObj = {
+      id: postId,
+      localId: calendarState.currentLocalId,
+      tipo: format,
+      titulo: (titleInput && titleInput.value.trim()) || 'Publicación Instagram',
+      fecha: dateInput ? dateInput.value : '',
+      hora: '18:30',
+      copy: copyInput ? copyInput.value.trim() : '',
+      hashtags: hashtagsInput ? hashtagsInput.value.trim() : '',
+      notas: '',
+      estado: statusSelect ? statusSelect.value : 'pendiente',
+      archivos: tempUploadedMedia,
+      modificadoFecha: Date.now()
+    };
+
+    savePost(postObj);
+    closePostEditor();
+    renderCalendar();
+
+    // Si estaba abierto el preview, actualizarlo
+    if (calendarState.selectedPostId === postId) {
+      openInstagramPreview(postId);
+    }
+
+    showCalendarToast('¡Contenido guardado exitosamente! ✓', 'success');
+  }
+
+  // Notificación Toast liviana
+  function showCalendarToast(msg, type = 'info') {
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type} toast-visible`;
+    toast.style.position = 'fixed';
+    toast.style.bottom = '24px';
+    toast.style.right = '24px';
+    toast.style.zIndex = '9999';
+    toast.style.background = type === 'success' ? '#059669' : (type === 'warning' ? '#d97706' : '#4f46e5');
+    toast.style.color = '#fff';
+    toast.style.padding = '12px 20px';
+    toast.style.borderRadius = '10px';
+    toast.style.boxShadow = '0 10px 25px rgba(0,0,0,0.5)';
+    toast.style.fontWeight = '700';
+    toast.style.fontSize = '0.9rem';
+    toast.textContent = msg;
+
+    document.body.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = '0';
+      toast.style.transition = 'opacity 0.3s ease';
+      setTimeout(() => toast.remove(), 300);
+    }, 3200);
+  }
+
+  // ==============================================================================
+  // API PÚBLICA DEL MÓDULO
+  // ==============================================================================
+
+  function openCalendar(options = {}) {
+    ensureModalsDOM();
+
+    let targetLocalId = options.localId;
+    let targetLocalName = options.localName;
+
+    if (!targetLocalId) {
+      const urlParams = new URLSearchParams(window.location.search);
+      targetLocalId = urlParams.get('local');
+    }
+
+    if (!targetLocalId) {
+      try {
+        const session = JSON.parse(localStorage.getItem('kfc_active_session') || '{}');
+        targetLocalId = session.localId || 'tencha';
+        targetLocalName = targetLocalName || session.nombreLocal || 'Tencha Matchería';
+      } catch (_) {
+        targetLocalId = 'tencha';
+      }
+    }
+
+    calendarState.currentLocalId = targetLocalId || 'tencha';
+    if (targetLocalName) {
+      calendarState.currentLocalName = targetLocalName;
+    } else if (calendarState.currentLocalId === 'tencha') {
+      calendarState.currentLocalName = 'Tencha Matchería';
+    } else {
+      calendarState.currentLocalName = calendarState.currentLocalId.toUpperCase();
+    }
+
+    // Obtener handle de Instagram estimado según el local
+    if (calendarState.currentLocalId === 'tencha') {
+      calendarState.currentLocalHandle = 'tencha.matcheria';
+    } else {
+      calendarState.currentLocalHandle = (calendarState.currentLocalId || 'cliente').toLowerCase().replace(/[^a-z0-9]/g, '.');
+    }
+
+    // Rol y usuario
+    try {
+      const session = JSON.parse(localStorage.getItem('kfc_active_session') || '{}');
+      calendarState.userRole = session.rol || (options.userRole || 'admin_local');
+      calendarState.userEmail = session.email || options.userEmail || '';
+    } catch (_) {
+      calendarState.userRole = options.userRole || 'admin_local';
+    }
+
+    const modal = document.getElementById('instagram-calendar-modal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      lockBackgroundScroll();
+      renderCalendar();
+    }
+  }
+
+  // Generación y descarga en PDF del resumen de la grilla mensual (Exclusivo Superadmin)
+  function exportGridToPDF() {
+    const date = calendarState.currentDate;
+    const year = date.getFullYear();
+    const month = date.getMonth();
+    const monthNames = [
+      'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+    ];
+    const monthName = monthNames[month];
+
+    const posts = getLocalPosts(calendarState.currentLocalId);
+    const pad = (n) => String(n).padStart(2, '0');
+    const monthPrefix = `${year}-${pad(month + 1)}`;
+    const monthPosts = posts
+      .filter(p => p.fecha && p.fecha.startsWith(monthPrefix))
+      .sort((a, b) => (a.fecha > b.fecha ? 1 : -1));
+
+    if (monthPosts.length === 0) {
+      showCalendarToast('No hay publicaciones en este mes para generar el PDF', 'warning');
+      return;
+    }
+
+    const localName = calendarState.currentLocalName || 'Cliente';
+    const total = monthPosts.length;
+    const aprobados = monthPosts.filter(p => p.estado === 'aprobado').length;
+    const pendientes = monthPosts.filter(p => p.estado === 'pendiente' || p.estado === 'cambios').length;
+    const publicados = monthPosts.filter(p => p.estado === 'publicado').length;
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert('Por favor permite ventanas emergentes en tu navegador para descargar el PDF de la grilla.');
+      return;
+    }
+
+    const rowsHTML = monthPosts.map(p => {
+      let formatLabel = '📷 Post (Feed)';
+      if (p.tipo === 'reel') formatLabel = '🎬 Reel (9:16)';
+      if (p.tipo === 'carrusel') formatLabel = '📑 Carrusel';
+
+      let statusBadge = '<span style="background:#fef3c7; color:#92400e; padding:3px 9px; border-radius:99px; font-weight:700; font-size:11px;">🟡 Por Aprobar</span>';
+      if (p.estado === 'aprobado') {
+        statusBadge = '<span style="background:#d1fae5; color:#065f46; padding:3px 9px; border-radius:99px; font-weight:700; font-size:11px;">🟢 Aprobado</span>';
+      } else if (p.estado === 'publicado') {
+        statusBadge = '<span style="background:#dbeafe; color:#1e40af; padding:3px 9px; border-radius:99px; font-weight:700; font-size:11px;">🔵 Publicado</span>';
+      } else if (p.estado === 'cambios') {
+        statusBadge = '<span style="background:#ffedd5; color:#9a3412; padding:3px 9px; border-radius:99px; font-weight:700; font-size:11px;">🟠 Cambios</span>';
+      }
+
+      const firstMedia = p.archivos && p.archivos[0] ? (p.archivos[0].thumb || p.archivos[0].url) : '';
+
+      return `
+        <tr style="border-bottom: 1px solid #e2e8f0; page-break-inside: avoid;">
+          <td style="padding: 12px; font-weight: 700; font-size: 13px; color: #1e293b; white-space: nowrap;">
+            ${p.fecha}
+          </td>
+          <td style="padding: 12px; text-align: center; width: 75px;">
+            ${firstMedia ? `<img src="${firstMedia}" style="width: 60px; height: 60px; object-fit: cover; border-radius: 8px; border: 1px solid #cbd5e1;">` : '<span style="font-size:11px; color:#94a3b8;">Sin foto</span>'}
+          </td>
+          <td style="padding: 12px; font-size: 12px; font-weight: 600; color: #334155; white-space: nowrap;">
+            ${formatLabel}
+          </td>
+          <td style="padding: 12px; font-size: 12px; color: #1e293b; line-height: 1.45;">
+            <div style="font-weight: 700; margin-bottom: 4px; color: #0f172a;">${p.titulo || 'Publicación'}</div>
+            <div style="white-space: pre-wrap; color: #475569; font-size: 11.5px; max-height: 120px; overflow: hidden;">${p.copy || ''}</div>
+            <div style="color: #0284c7; font-size: 11px; margin-top: 4px; font-weight: 500;">${p.hashtags || ''}</div>
+          </td>
+          <td style="padding: 12px; text-align: center; white-space: nowrap;">
+            ${statusBadge}
+          </td>
+        </tr>
+      `;
+    }).join('');
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="es">
+      <head>
+        <meta charset="UTF-8">
+        <title>Grilla_Instagram_${localName.replace(/\\s+/g, '_')}_${monthName}_${year}</title>
+        <style>
+          @page { size: A4 landscape; margin: 10mm; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; background: #fff; }
+          .header-report { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
+          .brand-title { font-size: 18px; font-weight: 800; letter-spacing: 0.05em; color: #0f172a; text-transform: uppercase; }
+          .brand-sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+          .report-info { text-align: right; }
+          .report-client { font-size: 18px; font-weight: 800; color: #0284c7; }
+          .report-period { font-size: 13px; font-weight: 600; color: #334155; margin-top: 2px; }
+          .stats-bar { display: flex; gap: 12px; margin-bottom: 16px; }
+          .stat-card { flex: 1; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; }
+          .stat-num { font-size: 20px; font-weight: 800; color: #0f172a; }
+          .stat-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; font-weight: 700; margin-top: 2px; }
+          table { width: 100%; border-collapse: collapse; font-size: 12px; }
+          th { background: #f1f5f9; color: #475569; font-weight: 700; text-align: left; padding: 10px 12px; border-bottom: 2px solid #cbd5e1; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+          .footer-note { margin-top: 20px; font-size: 11px; color: #94a3b8; text-align: center; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+          @media print {
+            body { padding: 0; }
+            .no-print { display: none !important; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="no-print" style="margin-bottom: 16px; display: flex; gap: 10px; align-items: center;">
+          <button onclick="window.print()" style="background: #0284c7; color: #fff; border: none; padding: 8px 18px; border-radius: 6px; font-weight: 700; font-size: 13px; cursor: pointer;">🖨️ Guardar como PDF / Imprimir</button>
+          <button onclick="window.close()" style="background: #e2e8f0; color: #334155; border: none; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 13px; cursor: pointer;">Cerrar</button>
+          <span style="font-size: 12px; color: #64748b; margin-left: 8px;">En la ventana de impresión, selecciona 'Guardar como PDF' en Destino.</span>
+        </div>
+
+        <div class="header-report">
+          <div>
+            <div class="brand-title">Kori Films Control</div>
+            <div class="brand-sub">Gestor de Contenido & Planificación de Redes Sociales</div>
+          </div>
+          <div class="report-info">
+            <div class="report-client">${localName}</div>
+            <div class="report-period">Grilla de Contenido • ${monthName} ${year}</div>
+          </div>
+        </div>
+
+        <div class="stats-bar">
+          <div class="stat-card">
+            <div class="stat-num">${total}</div>
+            <div class="stat-lbl">Total Publicaciones</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-num" style="color: #059669;">${aprobados}</div>
+            <div class="stat-lbl">Aprobadas por el Local</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-num" style="color: #d97706;">${pendientes}</div>
+            <div class="stat-lbl">Por Aprobar / Cambios</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-num" style="color: #2563eb;">${publicados}</div>
+            <div class="stat-lbl">Publicadas</div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 100px;">Fecha</th>
+              <th style="width: 80px; text-align: center;">Miniatura</th>
+              <th style="width: 130px;">Formato</th>
+              <th>Contenido & Copy</th>
+              <th style="width: 110px; text-align: center;">Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHTML}
+          </tbody>
+        </table>
+
+        <div class="footer-note">
+          Documento generado por Kori Films Control el ${new Date().toLocaleDateString('es-CL')} • Los archivos originales en alta calidad son conservados en Google Drive para su publicación final.
+        </div>
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+    setTimeout(() => {
+      printWindow.focus();
+    }, 250);
+  }
+
+  function closeCalendar() {
+    const modal = document.getElementById('instagram-calendar-modal');
+    if (modal) modal.classList.add('hidden');
+    unlockBackgroundScroll();
+    closeInstagramPreview();
+    closePostEditor();
+  }
+
+  // Exportar al objeto global
+  window.ContentCalendar = {
+    open: openCalendar,
+    close: closeCalendar,
+    openPreview: openInstagramPreview,
+    openEditor: openPostEditor,
+    exportPDF: exportGridToPDF,
+    approvePost,
+    requestChanges,
+    removeMediaItem: (idx) => {
+      tempUploadedMedia.splice(idx, 1);
+      renderMediaThumbnails();
+    }
+  };
+
+  // Helper global para onclick en HTML
+  window.openInstagramCalendar = (localId, localName) => {
+    openCalendar({ localId, localName });
+  };
+
+  // Pre-inicializar modales en el DOM
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', ensureModalsDOM);
+  } else {
+    ensureModalsDOM();
+  }
+
+})();
