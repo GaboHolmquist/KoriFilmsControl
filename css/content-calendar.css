@@ -545,6 +545,26 @@
   position: relative;
 }
 
+/* Ocultar barra de scroll en el feed simulado de Instagram para mantener apariencia móvil nativa */
+.ig-phone-frame,
+.ig-phone-frame *,
+.ig-caption-box,
+.ig-media-box,
+.ig-phone-media-container {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+.ig-phone-frame::-webkit-scrollbar,
+.ig-phone-frame *::-webkit-scrollbar,
+.ig-caption-box::-webkit-scrollbar,
+.ig-media-box::-webkit-scrollbar,
+.ig-phone-media-container::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 /* Barra superior simulada de Instagram */
 .ig-phone-topbar {
   padding: 12px 16px;
@@ -817,6 +837,14 @@
   color: #f1f5f9;
   max-height: 180px;
   overflow-y: auto;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+
+.ig-caption-box::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 .ig-caption-handle {
@@ -899,6 +927,34 @@
   color: #818cf8;
   margin-bottom: 6px;
   display: block;
+}
+
+/* Scrollbar discreto e integrado para el copy del post */
+#sidebar-copy-text,
+.sidebar-copy-scrollable {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+#sidebar-copy-text::-webkit-scrollbar,
+.sidebar-copy-scrollable::-webkit-scrollbar {
+  width: 4px;
+}
+
+#sidebar-copy-text::-webkit-scrollbar-track,
+.sidebar-copy-scrollable::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#sidebar-copy-text::-webkit-scrollbar-thumb,
+.sidebar-copy-scrollable::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+#sidebar-copy-text::-webkit-scrollbar-thumb:hover,
+.sidebar-copy-scrollable::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.45);
 }
 
 .ig-info-row {
@@ -1181,4 +1237,43 @@
   .form-group-row {
     grid-template-columns: 1fr;
   }
+}
+
+/* Scrollbars integradas en tono oscuro para el calendario y sus modales */
+.content-calendar-modal,
+.content-calendar-modal *,
+.calendar-body,
+.cal-editor-container {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.content-calendar-modal::-webkit-scrollbar,
+.content-calendar-modal *::-webkit-scrollbar,
+.calendar-body::-webkit-scrollbar,
+.cal-editor-container::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.content-calendar-modal::-webkit-scrollbar-track,
+.content-calendar-modal *::-webkit-scrollbar-track,
+.calendar-body::-webkit-scrollbar-track,
+.cal-editor-container::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.content-calendar-modal::-webkit-scrollbar-thumb,
+.content-calendar-modal *::-webkit-scrollbar-thumb,
+.calendar-body::-webkit-scrollbar-thumb,
+.cal-editor-container::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+
+.content-calendar-modal::-webkit-scrollbar-thumb:hover,
+.content-calendar-modal *::-webkit-scrollbar-thumb:hover,
+.calendar-body::-webkit-scrollbar-thumb:hover,
+.cal-editor-container::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.35);
 }

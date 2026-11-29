@@ -379,7 +379,7 @@
 
             <div class="ig-section-box" id="sidebar-copy-container">
               <span class="ig-section-label">Copy del Post</span>
-              <div id="sidebar-copy-text" style="font-size:0.85rem; color:#f1f5f9; line-height:1.5; white-space:pre-wrap; max-height:180px; overflow-y:auto; padding-right:4px;"></div>
+              <div id="sidebar-copy-text" class="sidebar-copy-scrollable" style="font-size:0.85rem; color:#f1f5f9; line-height:1.5; white-space:pre-wrap; max-height:180px; overflow-y:auto; padding-right:4px;"></div>
               <div id="sidebar-copy-hashtags" style="font-size:0.8rem; color:#3897f0; margin-top:8px; line-height:1.4; word-break:break-word;"></div>
             </div>
 
