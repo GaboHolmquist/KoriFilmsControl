@@ -194,6 +194,7 @@
     currentLocalName: 'Tencha Matchería',
     currentLocalHandle: 'tencha.matcheria',
     currentDate: new Date(), // Mes y año en visualización
+    hasExplicitlyNavigatedMonth: false,
     activeFilter: 'todos',
     selectedPostId: null,
     userRole: 'admin_local', // 'superadmin' | 'admin_local'
@@ -494,21 +495,47 @@
     }
   }
 
+  function mergeMarkers(localMarkers, cloudMarkers) {
+    const result = {};
+    const allLocals = new Set([
+      ...Object.keys(localMarkers || {}),
+      ...Object.keys(cloudMarkers || {})
+    ]);
+    allLocals.forEach(loc => {
+      result[loc] = {
+        ...(localMarkers && localMarkers[loc] ? localMarkers[loc] : {}),
+        ...(cloudMarkers && cloudMarkers[loc] ? cloudMarkers[loc] : {})
+      };
+    });
+    return result;
+  }
+
   function mergePosts(localPosts, cloudPosts) {
-    if (!Array.isArray(cloudPosts) || cloudPosts.length === 0) return localPosts;
+    if (!Array.isArray(cloudPosts) || cloudPosts.length === 0) return localPosts || [];
+    if (!Array.isArray(localPosts) || localPosts.length === 0) return cloudPosts;
+
     const postMap = new Map();
     // Añadir locales primero
     (localPosts || []).forEach(p => {
       if (p && p.id) postMap.set(p.id, p);
     });
-    // Fusionar con datos de la nube
+    // Fusionar inteligentemente con datos de la nube
     cloudPosts.forEach(cp => {
       if (!cp || !cp.id) return;
       if (!postMap.has(cp.id)) {
         postMap.set(cp.id, cp);
       } else {
         const local = postMap.get(cp.id);
-        postMap.set(cp.id, { ...local, ...cp });
+        const localTime = Number(local.modificadoFecha || local.creadoFecha || 0);
+        const cloudTime = Number(cp.modificadoFecha || cp.creadoFecha || 0);
+
+        if (cloudTime > localTime) {
+          postMap.set(cp.id, { ...local, ...cp });
+        } else {
+          const merged = { ...cp, ...local };
+          if (!merged.notas && cp.notas) merged.notas = cp.notas;
+          postMap.set(cp.id, merged);
+        }
       }
     });
     return Array.from(postMap.values());
@@ -633,7 +660,7 @@
           const parsedM = JSON.parse(rawM);
           if (parsedM && parsedM.markers && typeof parsedM.markers === 'object') {
             const localMarkers = getAllDayMarkers();
-            const mergedM = { ...localMarkers, ...parsedM.markers };
+            const mergedM = mergeMarkers(localMarkers, parsedM.markers);
             localStorage.setItem(DAY_MARKERS_STORAGE_KEY, JSON.stringify(mergedM));
             changed = true;
           }
@@ -643,24 +670,22 @@
       console.warn('Advertencia descargando markers de la nube:', errM);
     }
 
-    if (changed) {
-      renderCalendar();
-    }
     return changed;
   }
 
-  async function syncCalendarCloud(direction = 'pull', silent = false) {
+  async function syncCalendarCloud(direction = 'both', silent = false) {
     if (isSyncing) return;
     isSyncing = true;
     updateSyncButtonUI(true);
 
     try {
-      if (direction === 'push' || direction === 'both') {
-        await pushCalendarToCloud();
-      }
       if (direction === 'pull' || direction === 'both') {
         await pullCalendarFromCloud();
       }
+      if (direction === 'push' || direction === 'both') {
+        await pushCalendarToCloud();
+      }
+      renderCalendar();
       if (!silent) {
         showCalendarToast('¡Sincronizado con la nube con éxito! ✓', 'success');
       }
@@ -1249,6 +1274,7 @@
 
     if (btnPrev) {
       btnPrev.addEventListener('click', () => {
+        calendarState.hasExplicitlyNavigatedMonth = true;
         calendarState.currentDate.setMonth(calendarState.currentDate.getMonth() - 1);
         renderCalendar();
       });
@@ -1256,6 +1282,7 @@
 
     if (btnNext) {
       btnNext.addEventListener('click', () => {
+        calendarState.hasExplicitlyNavigatedMonth = true;
         calendarState.currentDate.setMonth(calendarState.currentDate.getMonth() + 1);
         renderCalendar();
       });
@@ -1263,6 +1290,7 @@
 
     if (btnToday) {
       btnToday.addEventListener('click', () => {
+        calendarState.hasExplicitlyNavigatedMonth = true;
         calendarState.currentDate = new Date();
         renderCalendar();
       });
@@ -1386,7 +1414,7 @@
     // Actualizar nombre de local en título
     const titleEl = document.getElementById('cal-modal-local-name');
     if (titleEl) {
-      titleEl.textContent = `Gestor de Contenido — ${calendarState.currentLocalName}`;
+      titleEl.textContent = calendarState.currentLocalName || 'Tencha Matchería';
     }
 
     // Mostrar botones exclusivos de superadmin (crear post y descargar PDF)
@@ -3127,6 +3155,32 @@
 
     const modal = document.getElementById('instagram-calendar-modal');
     if (modal) {
+      // Posicionar inicialmente en el mes que tenga contenido si el mes actual está vacío
+      if (!calendarState.hasExplicitlyNavigatedMonth) {
+        const posts = getLocalPosts(calendarState.currentLocalId);
+        if (posts.length > 0) {
+          const curYear = calendarState.currentDate.getFullYear();
+          const curMonth = calendarState.currentDate.getMonth();
+          const curPadMonth = String(curMonth + 1).padStart(2, '0');
+          const curMonthPrefix = `${curYear}-${curPadMonth}`;
+          const hasPostsInCurMonth = posts.some(p => p.fecha && p.fecha.startsWith(curMonthPrefix));
+
+          if (!hasPostsInCurMonth) {
+            const sorted = [...posts].sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+            if (sorted[0] && sorted[0].fecha) {
+              const parts = sorted[0].fecha.split('-');
+              if (parts.length >= 2) {
+                const targetY = parseInt(parts[0], 10);
+                const targetM = parseInt(parts[1], 10) - 1;
+                if (!isNaN(targetY) && !isNaN(targetM)) {
+                  calendarState.currentDate = new Date(targetY, targetM, 1);
+                }
+              }
+            }
+          }
+        }
+      }
+
       modal.classList.remove('hidden');
       lockBackgroundScroll();
       renderCalendar();
@@ -3134,7 +3188,7 @@
         window.history.pushState({ kfcModal: 'calendar' }, '', '#calendario');
       }
       try {
-        syncCalendarCloud('pull', true);
+        syncCalendarCloud('both', true);
       } catch (_) {}
     }
   }
@@ -3350,6 +3404,11 @@
   // Pre-inicializar modales en el DOM y verificar auto-apertura por URL
   function initCalendarModule() {
     ensureModalsDOM();
+    try {
+      setTimeout(() => {
+        syncCalendarCloud('both', true);
+      }, 300);
+    } catch (_) {}
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const isAutoOpen = urlParams.get('gestor') === '1' || 

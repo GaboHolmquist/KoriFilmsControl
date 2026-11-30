@@ -72,13 +72,17 @@
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .calendar-header-title-wrap {
   display: flex;
   align-items: center;
   gap: 14px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .calendar-ig-icon {
@@ -94,6 +98,11 @@
   box-shadow: 0 4px 16px rgba(220, 39, 67, 0.4);
 }
 
+.calendar-title-text {
+  min-width: 0;
+  overflow: hidden;
+}
+
 .calendar-title-text h3 {
   font-size: 1.25rem;
   font-weight: 800;
@@ -102,6 +111,9 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .calendar-title-text p {
@@ -109,6 +121,9 @@
   color: #94a3b8;
   margin-top: 3px;
   margin-bottom: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .calendar-header-actions {
@@ -116,6 +131,7 @@
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .cal-act-btn {
@@ -2294,19 +2310,29 @@
   .calendar-header {
     padding: 8px 10px !important;
     gap: 6px !important;
+    flex-wrap: nowrap !important;
+    min-height: 48px !important;
   }
 
   .calendar-header-title-wrap {
     gap: 8px !important;
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .calendar-title-text {
+    min-width: 0 !important;
+    overflow: hidden !important;
   }
 
   .calendar-title-text h3 {
     font-size: 0.9rem !important;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    margin: 0 !important;
+    line-height: 1.2 !important;
   }
 
   .calendar-title-text p {
@@ -2316,12 +2342,15 @@
   .calendar-ig-icon {
     width: 28px !important;
     height: 28px !important;
-    flex-shrink: 0;
+    flex-shrink: 0 !important;
   }
 
   .calendar-header-actions {
-    gap: 5px !important;
-    margin-left: auto;
+    display: flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+    margin-left: auto !important;
   }
 
   .cal-act-btn {
