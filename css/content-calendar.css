@@ -312,6 +312,189 @@
   font-size: 0.7rem;
 }
 
+/* Días marcados para publicación por el Superadmin */
+.calendar-day-cell.day-marked-green {
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.5) 0%, rgba(16, 185, 129, 0.16) 100%) !important;
+  border: 1.5px solid rgba(16, 185, 129, 0.6) !important;
+  box-shadow: inset 0 0 16px rgba(16, 185, 129, 0.12);
+}
+
+.calendar-day-cell.day-marked-green:hover {
+  background: linear-gradient(135deg, rgba(6, 78, 59, 0.65) 0%, rgba(16, 185, 129, 0.25) 100%) !important;
+  border-color: rgba(52, 211, 153, 0.85) !important;
+}
+
+.calendar-day-cell.day-marked-green .day-number {
+  color: #6ee7b7;
+  font-weight: 800;
+}
+
+.calendar-day-cell.day-marked-purple {
+  background: linear-gradient(135deg, rgba(76, 29, 149, 0.5) 0%, rgba(139, 92, 246, 0.16) 100%) !important;
+  border: 1.5px solid rgba(139, 92, 246, 0.6) !important;
+  box-shadow: inset 0 0 16px rgba(139, 92, 246, 0.12);
+}
+
+.calendar-day-cell.day-marked-purple:hover {
+  background: linear-gradient(135deg, rgba(76, 29, 149, 0.65) 0%, rgba(139, 92, 246, 0.25) 100%) !important;
+  border-color: rgba(167, 139, 250, 0.85) !important;
+}
+
+.calendar-day-cell.day-marked-purple .day-number {
+  color: #c4b5fd;
+  font-weight: 800;
+}
+
+.calendar-day-cell.day-marked-amber {
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.5) 0%, rgba(245, 158, 11, 0.16) 100%) !important;
+  border: 1.5px solid rgba(245, 158, 11, 0.6) !important;
+  box-shadow: inset 0 0 16px rgba(245, 158, 11, 0.12);
+}
+
+.calendar-day-cell.day-marked-amber:hover {
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.65) 0%, rgba(245, 158, 11, 0.25) 100%) !important;
+  border-color: rgba(251, 191, 36, 0.85) !important;
+}
+
+.calendar-day-cell.day-marked-amber .day-number {
+  color: #fde68a;
+  font-weight: 800;
+}
+
+/* Slot vacío de día planificado para indicar contenido pendiente de crear */
+.day-planned-empty-slot {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed rgba(16, 185, 129, 0.45);
+  border-radius: 9px;
+  background: rgba(16, 185, 129, 0.06);
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 4px;
+  text-align: center;
+  margin-top: 2px;
+}
+
+.day-planned-empty-slot:hover {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.8);
+  transform: scale(0.97);
+}
+
+.day-planned-empty-slot.slot-purple {
+  border-color: rgba(139, 92, 246, 0.45);
+  background: rgba(139, 92, 246, 0.06);
+}
+
+.day-planned-empty-slot.slot-purple:hover {
+  background: rgba(139, 92, 246, 0.18);
+  border-color: rgba(167, 139, 250, 0.8);
+}
+
+.day-planned-empty-slot.slot-amber {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.day-planned-empty-slot.slot-amber:hover {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.8);
+}
+
+.day-planned-empty-slot-icon {
+  font-size: 0.95rem;
+  line-height: 1;
+  margin-bottom: 2px;
+}
+
+.day-planned-empty-slot-text {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #6ee7b7;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+}
+
+.day-planned-empty-slot.slot-purple .day-planned-empty-slot-text {
+  color: #c4b5fd;
+}
+
+.day-planned-empty-slot.slot-amber .day-planned-empty-slot-text {
+  color: #fde68a;
+}
+
+/* Menú Contextual de Clic Derecho (Exclusivo Superadmin) */
+.day-context-menu {
+  position: fixed;
+  z-index: 100000;
+  background: #111726;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  padding: 8px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  min-width: 220px;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  animation: contextMenuIn 0.12s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes contextMenuIn {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.day-context-title {
+  padding: 6px 10px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #94a3b8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 6px;
+}
+
+.day-context-item {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.day-context-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  transform: translateX(2px);
+}
+
+.day-context-item.day-context-clear {
+  color: #f87171;
+}
+
+.day-context-item.day-context-clear:hover {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+}
+
+.day-context-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 6px 0;
+}
+
 .day-header {
   display: flex;
   align-items: center;

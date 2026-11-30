@@ -307,6 +307,14 @@
       } catch (_) {}
     }
 
+    // Depurar cualquier fragmento inválido de base64 que se haya guardado previamente
+    posts = posts.map(p => {
+      if (p.archivos) {
+        p.archivos = cleanInvalidMediaItems(p.archivos);
+      }
+      return p;
+    });
+
     return purgeOldPublishedPosts(posts);
   }
 
@@ -363,6 +371,170 @@
   }
 
   const DRAFT_KEY = 'kfc_post_editor_draft';
+  const DAY_MARKERS_STORAGE_KEY = 'kfc_calendar_day_markers';
+
+  // Limpiar posibles fragmentos corruptos de Base64 que generaban ítems 'Thumb' rotos
+  function cleanInvalidMediaItems(items) {
+    if (!Array.isArray(items)) return [];
+    return items.filter(item => {
+      if (!item) return false;
+      const url = item.url || '';
+      const thumb = item.thumb || '';
+      if (url === 'data:image/webp;base64' || thumb === 'data:image/webp;base64') return false;
+      if (url.startsWith('UklGR') || thumb.startsWith('UklGR')) return false;
+
+      const isValidSrc = (s) => {
+        if (!s || typeof s !== 'string') return false;
+        const trimmed = s.trim();
+        if (trimmed === 'data:image/webp;base64') return false;
+        if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('blob:') || trimmed.startsWith('../') || trimmed.startsWith('/')) {
+          return true;
+        }
+        if (trimmed.startsWith('data:image/') || trimmed.startsWith('data:video/')) {
+          return trimmed.length > 50;
+        }
+        return false;
+      };
+
+      if (!isValidSrc(url) && !isValidSrc(thumb)) return false;
+      return true;
+    });
+  }
+
+  // Gestión de marcas de color por día para planificación (Exclusivo Superadmin)
+  function getAllDayMarkers() {
+    try {
+      const stored = localStorage.getItem(DAY_MARKERS_STORAGE_KEY);
+      return stored ? JSON.parse(stored) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function getDayMarker(localId, dateStr) {
+    const all = getAllDayMarkers();
+    return (all[localId] && all[localId][dateStr]) || null;
+  }
+
+  function setDayMarker(localId, dateStr, color) {
+    const all = getAllDayMarkers();
+    if (!all[localId]) all[localId] = {};
+    if (!color || color === 'none') {
+      delete all[localId][dateStr];
+    } else {
+      all[localId][dateStr] = color;
+    }
+    try {
+      localStorage.setItem(DAY_MARKERS_STORAGE_KEY, JSON.stringify(all));
+    } catch (_) {}
+  }
+
+  let activeContextMenuDate = null;
+
+  function ensureContextMenuDOM() {
+    let menu = document.getElementById('day-color-context-menu');
+    if (menu) return menu;
+
+    menu = document.createElement('div');
+    menu.id = 'day-color-context-menu';
+    menu.className = 'day-context-menu';
+    menu.style.display = 'none';
+
+    menu.innerHTML = `
+      <div class="day-context-title" id="day-context-date-title">Planificar Día</div>
+      <button type="button" class="day-context-item" data-color="green">
+        <span style="font-size:1.15rem;">🟢</span>
+        <div>
+          <div style="font-weight:700;">Día de Post (Verde)</div>
+          <div style="font-size:0.7rem; color:#94a3b8;">Marcar día para publicar contenido</div>
+        </div>
+      </button>
+      <button type="button" class="day-context-item" data-color="purple">
+        <span style="font-size:1.15rem;">🟣</span>
+        <div>
+          <div style="font-weight:700;">Lanzamiento / Especial</div>
+          <div style="font-size:0.7rem; color:#94a3b8;">Post de alta relevancia</div>
+        </div>
+      </button>
+      <button type="button" class="day-context-item" data-color="amber">
+        <span style="font-size:1.15rem;">🟡</span>
+        <div>
+          <div style="font-weight:700;">Por Confirmar</div>
+          <div style="font-size:0.7rem; color:#94a3b8;">Fecha tentativa o de reserva</div>
+        </div>
+      </button>
+      <div class="day-context-divider"></div>
+      <button type="button" class="day-context-item day-context-clear" data-color="none">
+        <span style="font-size:1rem;">✕</span>
+        <span>Quitar Color / Marca</span>
+      </button>
+    `;
+
+    document.body.appendChild(menu);
+
+    menu.querySelectorAll('.day-context-item').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const color = btn.dataset.color;
+        if (activeContextMenuDate) {
+          setDayMarker(calendarState.currentLocalId, activeContextMenuDate, color);
+          renderCalendar();
+          closeContextMenu();
+          const colorNames = { green: 'verde (Día de post)', purple: 'púrpura (Especial)', amber: 'amarillo (Tentativo)' };
+          if (color === 'none') {
+            showCalendarToast(`Marca eliminada del día ${activeContextMenuDate}`, 'info');
+          } else {
+            showCalendarToast(`Día ${activeContextMenuDate} marcado en ${colorNames[color]} ✓`, 'success');
+          }
+        }
+      });
+    });
+
+    document.addEventListener('click', (ev) => {
+      if (!menu.contains(ev.target)) {
+        closeContextMenu();
+      }
+    });
+
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') closeContextMenu();
+    });
+
+    return menu;
+  }
+
+  function showDayContextMenu(e, dateStr, dayNumber) {
+    const menu = ensureContextMenuDOM();
+    activeContextMenuDate = dateStr;
+
+    const titleEl = menu.querySelector('#day-context-date-title');
+    if (titleEl) {
+      titleEl.textContent = `Día ${dayNumber} (${dateStr})`;
+    }
+
+    menu.style.display = 'block';
+
+    const menuWidth = 230;
+    const menuHeight = 220;
+    let x = e.clientX;
+    let y = e.clientY;
+
+    if (x + menuWidth > window.innerWidth) {
+      x = window.innerWidth - menuWidth - 10;
+    }
+    if (y + menuHeight > window.innerHeight) {
+      y = window.innerHeight - menuHeight - 10;
+    }
+
+    menu.style.left = `${Math.max(10, x)}px`;
+    menu.style.top = `${Math.max(10, y)}px`;
+  }
+
+  function closeContextMenu() {
+    const menu = document.getElementById('day-color-context-menu');
+    if (menu) menu.style.display = 'none';
+    activeContextMenuDate = null;
+  }
 
   function saveEditorDraft() {
     try {
@@ -397,7 +569,7 @@
     if (!post) return post;
     const cleanPost = { ...post };
     if (cleanPost.archivos && Array.isArray(cleanPost.archivos)) {
-      cleanPost.archivos = cleanPost.archivos.map(item => {
+      cleanPost.archivos = cleanInvalidMediaItems(cleanPost.archivos).map(item => {
         const copy = { ...item };
         if (!copy.thumb) {
           copy.thumb = copy.url && !copy.url.startsWith('blob:') ? copy.url : createVideoPosterFallback(copy.name || post.titulo);
@@ -522,6 +694,10 @@
               <button type="button" class="cal-filter-pill filter-pending" data-filter="pendiente" id="filter-pendiente">🟡 Por Aprobar (0)</button>
               <button type="button" class="cal-filter-pill filter-approved" data-filter="aprobado" id="filter-aprobado">🟢 Aprobados (0)</button>
               <button type="button" class="cal-filter-pill" data-filter="publicado" id="filter-publicado">🔵 Publicados (0)</button>
+
+              <div id="cal-planning-stats-pill" style="display:none; align-items:center; gap:6px; background:rgba(16, 185, 129, 0.15); border:1px solid rgba(16, 185, 129, 0.4); border-radius:999px; padding:3px 10px; font-size:0.75rem; font-weight:700; color:#6ee7b7; margin-left:auto;">
+                <span id="cal-planning-stats-text">🎯 0 planificados</span>
+              </div>
             </div>
           </div>
 
@@ -980,15 +1156,43 @@
       daysContainer.appendChild(cell);
     }
 
+    // Calcular días planificados para este mes
+    const allMarkers = getAllDayMarkers()[calendarState.currentLocalId] || {};
+    let plannedCount = 0;
+    let pendingCreateCount = 0;
+
+    for (let d = 1; d <= lastDateOfMonth; d++) {
+      const pad = (n) => String(n).padStart(2, '0');
+      const dStr = `${year}-${pad(month + 1)}-${pad(d)}`;
+      if (allMarkers[dStr] === 'green' || allMarkers[dStr] === 'purple' || allMarkers[dStr] === 'amber') {
+        plannedCount++;
+        const hasPosts = posts.some(p => p.fecha === dStr);
+        if (!hasPosts) pendingCreateCount++;
+      }
+    }
+
+    const statsPill = document.getElementById('cal-planning-stats-pill');
+    const statsText = document.getElementById('cal-planning-stats-text');
+    if (statsPill && statsText) {
+      if (plannedCount > 0) {
+        statsPill.style.display = 'inline-flex';
+        statsText.textContent = `🎯 ${plannedCount} planificados (${pendingCreateCount} por crear)`;
+      } else {
+        statsPill.style.display = 'none';
+      }
+    }
+
     // Días del mes actual
     for (let day = 1; day <= lastDateOfMonth; day++) {
       const pad = (n) => String(n).padStart(2, '0');
       const dateStr = `${year}-${pad(month + 1)}-${pad(day)}`;
       const dayPosts = filteredPosts.filter(p => p.fecha === dateStr);
       const isToday = isCurrentMonth && today.getDate() === day;
+      const dayMarker = getDayMarker(calendarState.currentLocalId, dateStr);
 
       const cell = document.createElement('div');
-      cell.className = `calendar-day-cell ${isToday ? 'today' : ''}`;
+      const markerClass = dayMarker ? `day-marked-${dayMarker}` : '';
+      cell.className = `calendar-day-cell ${isToday ? 'today' : ''} ${markerClass}`.trim();
       cell.dataset.date = dateStr;
 
       let postsHTML = '';
@@ -1024,6 +1228,27 @@
             </div>
           `;
         }).join('');
+      } else if (dayMarker === 'green') {
+        postsHTML = `
+          <div class="day-planned-empty-slot" data-date="${dateStr}" title="Día de post planificado: Haz clic para crear el contenido que falta">
+            <span class="day-planned-empty-slot-icon">🟢</span>
+            <span class="day-planned-empty-slot-text">Por crear</span>
+          </div>
+        `;
+      } else if (dayMarker === 'purple') {
+        postsHTML = `
+          <div class="day-planned-empty-slot slot-purple" data-date="${dateStr}" title="Día especial planificado: Haz clic para crear el contenido">
+            <span class="day-planned-empty-slot-icon">🟣</span>
+            <span class="day-planned-empty-slot-text">Especial</span>
+          </div>
+        `;
+      } else if (dayMarker === 'amber') {
+        postsHTML = `
+          <div class="day-planned-empty-slot slot-amber" data-date="${dateStr}" title="Día tentativo: Haz clic para crear post">
+            <span class="day-planned-empty-slot-icon">🟡</span>
+            <span class="day-planned-empty-slot-text">Por definir</span>
+          </div>
+        `;
       }
 
       cell.innerHTML = `
@@ -1035,6 +1260,15 @@
           ${postsHTML}
         </div>
       `;
+
+      // Clic derecho exclusivo para Superadmin para cambiar color del día
+      if (calendarState.userRole === 'superadmin') {
+        cell.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          showDayContextMenu(e, dateStr, day);
+        });
+      }
 
       daysContainer.appendChild(cell);
     }
@@ -1104,6 +1338,17 @@
         e.stopPropagation();
         const targetDate = btn.dataset.date;
         openPostEditor(null, targetDate);
+      });
+    });
+
+    // Click en slot vacío de día planificado (superadmin) para crear el post directamente
+    daysContainer.querySelectorAll('.day-planned-empty-slot').forEach(slot => {
+      slot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (calendarState.userRole === 'superadmin') {
+          const targetDate = slot.dataset.date;
+          openPostEditor(null, targetDate);
+        }
       });
     });
   }
@@ -1562,10 +1807,14 @@
 
         // Archivos
         if (post.archivos && Array.isArray(post.archivos)) {
-          tempUploadedMedia = [...post.archivos];
+          tempUploadedMedia = cleanInvalidMediaItems(post.archivos);
           renderMediaThumbnails();
           if (urlsInput) {
-            urlsInput.value = post.archivos.map(a => a.url).join(', ');
+            // SOLO URLs externas HTTP/HTTPS reales, NUNCA poner cadenas Base64 en el input de texto
+            const externalUrls = tempUploadedMedia
+              .filter(a => a.url && (a.url.startsWith('http://') || a.url.startsWith('https://')))
+              .map(a => a.url);
+            urlsInput.value = externalUrls.join(', ');
           }
         }
       }
@@ -1909,9 +2158,12 @@
 
     const postId = (idInput && idInput.value.trim()) || ('post_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6));
 
-    // Si ingresaron URLs manuales, combinarlas
+    // Si ingresaron URLs manuales, combinarlas (SOLO URLs externas válidas http:// o https://)
     if (urlsInput && urlsInput.value.trim()) {
-      const urls = urlsInput.value.split(',').map(s => s.trim()).filter(Boolean);
+      const urls = urlsInput.value
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s.startsWith('http://') || s.startsWith('https://'));
       urls.forEach(u => {
         if (!tempUploadedMedia.some(m => m.url === u)) {
           tempUploadedMedia.push({
@@ -1922,7 +2174,10 @@
           });
         }
       });
+      urlsInput.value = '';
     }
+
+    tempUploadedMedia = cleanInvalidMediaItems(tempUploadedMedia);
 
     const isBackground = isUploadingMedia;
 
@@ -2255,7 +2510,15 @@
     requestChanges,
     removeMediaItem: (idx) => {
       tempUploadedMedia.splice(idx, 1);
+      tempUploadedMedia = cleanInvalidMediaItems(tempUploadedMedia);
       renderMediaThumbnails();
+      const urlsInput = document.getElementById('editor-media-urls-manual');
+      if (urlsInput) {
+        const externalUrls = tempUploadedMedia
+          .filter(a => a.url && (a.url.startsWith('http://') || a.url.startsWith('https://')))
+          .map(a => a.url);
+        urlsInput.value = externalUrls.join(', ');
+      }
     }
   };
 
