@@ -13,14 +13,19 @@
 
   let isUploadingMedia = false;
   let activeUploadFilesState = [];
+  let mediaDBInstance = null;
 
-  // IndexedDB para almacenamiento de alta capacidad de videos y archivos multimedia pesados
-  function openMediaDB() {
+  // Conexión segura y con timeout preventivo a IndexedDB
+  function getMediaDB() {
     return new Promise((resolve) => {
-      if (!window.indexedDB) {
+      if (!window.indexedDB) return resolve(null);
+      if (mediaDBInstance) return resolve(mediaDBInstance);
+
+      const timer = setTimeout(() => {
+        console.warn('Timeout abriendo IndexedDB');
         resolve(null);
-        return;
-      }
+      }, 1000);
+
       try {
         const req = window.indexedDB.open(DB_NAME, DB_VERSION);
         req.onupgradeneeded = (e) => {
@@ -29,63 +34,101 @@
             db.createObjectStore(STORE_NAME, { keyPath: 'id' });
           }
         };
-        req.onsuccess = (e) => resolve(e.target.result);
-        req.onerror = (e) => {
-          console.warn('IndexedDB no accesible:', e);
+        req.onsuccess = (e) => {
+          clearTimeout(timer);
+          mediaDBInstance = e.target.result;
+          resolve(mediaDBInstance);
+        };
+        req.onerror = () => {
+          clearTimeout(timer);
+          resolve(null);
+        };
+        req.onblocked = () => {
+          clearTimeout(timer);
           resolve(null);
         };
       } catch (err) {
-        console.warn('Error inicializando IndexedDB:', err);
+        clearTimeout(timer);
         resolve(null);
       }
     });
   }
 
   async function saveMediaBlob(id, fileOrBlob, metadata = {}) {
-    const db = await openMediaDB();
-    if (!db) return null;
-    return new Promise((resolve, reject) => {
-      try {
-        const tx = db.transaction([STORE_NAME], 'readwrite');
-        const store = tx.objectStore(STORE_NAME);
-        const record = {
-          id,
-          blob: fileOrBlob,
-          tipo: metadata.tipo || (fileOrBlob.type && fileOrBlob.type.startsWith('video') ? 'video' : 'imagen'),
-          poster: metadata.poster || '',
-          name: fileOrBlob.name || metadata.name || 'archivo',
-          size: fileOrBlob.size || 0,
-          fecha: Date.now()
-        };
-        const req = store.put(record);
-        req.onsuccess = () => resolve(record);
-        req.onerror = () => reject(req.error);
-      } catch (err) {
-        reject(err);
+    try {
+      const db = await getMediaDB();
+      if (!db) return null;
+
+      let blobToStore = fileOrBlob;
+      if (fileOrBlob instanceof File) {
+        blobToStore = new Blob([fileOrBlob], { type: fileOrBlob.type || 'video/mp4' });
       }
-    });
+
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 2000);
+        try {
+          const tx = db.transaction([STORE_NAME], 'readwrite');
+          const store = tx.objectStore(STORE_NAME);
+          const record = {
+            id,
+            blob: blobToStore,
+            tipo: metadata.tipo || (fileOrBlob.type && fileOrBlob.type.startsWith('video') ? 'video' : 'imagen'),
+            poster: metadata.poster || '',
+            name: fileOrBlob.name || metadata.name || 'archivo',
+            size: fileOrBlob.size || 0,
+            fecha: Date.now()
+          };
+          const req = store.put(record);
+          req.onsuccess = () => {
+            clearTimeout(timer);
+            resolve(record);
+          };
+          req.onerror = () => {
+            clearTimeout(timer);
+            resolve(null);
+          };
+        } catch (e) {
+          clearTimeout(timer);
+          resolve(null);
+        }
+      });
+    } catch (_) {
+      return null;
+    }
   }
 
   async function getMediaBlob(id) {
-    const db = await openMediaDB();
-    if (!db) return null;
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction([STORE_NAME], 'readonly');
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.get(id);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => resolve(null);
-      } catch (err) {
-        resolve(null);
-      }
-    });
+    try {
+      const db = await getMediaDB();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), 1500);
+        try {
+          const tx = db.transaction([STORE_NAME], 'readonly');
+          const store = tx.objectStore(STORE_NAME);
+          const req = store.get(id);
+          req.onsuccess = () => {
+            clearTimeout(timer);
+            resolve(req.result || null);
+          };
+          req.onerror = () => {
+            clearTimeout(timer);
+            resolve(null);
+          };
+        } catch (err) {
+          clearTimeout(timer);
+          resolve(null);
+        }
+      });
+    } catch (_) {
+      return null;
+    }
   }
 
   async function deleteMediaBlob(id) {
-    const db = await openMediaDB();
-    if (!db) return;
     try {
+      const db = await getMediaDB();
+      if (!db) return;
       const tx = db.transaction([STORE_NAME], 'readwrite');
       tx.objectStore(STORE_NAME).delete(id);
     } catch (_) {}
@@ -257,9 +300,11 @@
       }
     } catch (_) {}
 
-    if (!posts || !Array.isArray(posts)) {
+    if (!posts || !Array.isArray(posts) || posts.length === 0) {
       posts = getSeedPosts();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
+      } catch (_) {}
     }
 
     return purgeOldPublishedPosts(posts);
@@ -270,14 +315,94 @@
     return all.filter(p => p.localId === localId);
   }
 
+  // Generador de póster elegante instantáneo para videos (Canvas ligero en DataURL)
+  function createVideoPosterFallback(filename = 'Video') {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 800;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, 0, 800);
+      grad.addColorStop(0, '#1e1b4b');
+      grad.addColorStop(0.5, '#0f172a');
+      grad.addColorStop(1, '#020617');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 640, 800);
+
+      ctx.beginPath();
+      ctx.arc(320, 360, 55, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(99, 102, 241, 0.45)';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#818cf8';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(310, 335);
+      ctx.lineTo(345, 360);
+      ctx.lineTo(310, 385);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      const cleanName = filename.length > 24 ? filename.substring(0, 21) + '...' : filename;
+      ctx.fillText(cleanName, 320, 460);
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '16px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Video Reel (Instagram)', 320, 495);
+
+      return canvas.toDataURL('image/webp', 0.8);
+    } catch (_) {
+      return '../assets/kori-mark.png';
+    }
+  }
+
+  const DRAFT_KEY = 'kfc_post_editor_draft';
+
+  function saveEditorDraft() {
+    try {
+      const idInput = document.getElementById('edit-post-id');
+      if (idInput && idInput.value) return;
+
+      const titleInput = document.getElementById('editor-post-title');
+      const dateInput = document.getElementById('editor-post-date');
+      const copyInput = document.getElementById('editor-post-copy');
+      const hashtagsInput = document.getElementById('editor-post-hashtags');
+      const activeFormatBtn = document.querySelector('.format-choice-btn.active');
+
+      const draft = {
+        titulo: titleInput ? titleInput.value : '',
+        fecha: dateInput ? dateInput.value : '',
+        copy: copyInput ? copyInput.value : '',
+        hashtags: hashtagsInput ? hashtagsInput.value : '',
+        tipo: activeFormatBtn ? activeFormatBtn.dataset.format : 'post',
+        updatedAt: Date.now()
+      };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch (_) {}
+  }
+
+  function clearEditorDraft() {
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch (_) {}
+  }
+
   function sanitizePostForLocalStorage(post) {
     if (!post) return post;
     const cleanPost = { ...post };
     if (cleanPost.archivos && Array.isArray(cleanPost.archivos)) {
       cleanPost.archivos = cleanPost.archivos.map(item => {
         const copy = { ...item };
-        // Si url es un data:video gigantesco o blob: temporal revocado, omitirlo de localStorage
-        if (copy.url && (copy.url.startsWith('data:video') || copy.url.startsWith('blob:'))) {
+        if (!copy.thumb) {
+          copy.thumb = copy.url && !copy.url.startsWith('blob:') ? copy.url : createVideoPosterFallback(copy.name || post.titulo);
+        }
+        if (copy.tipo === 'video' && copy.url && copy.url.startsWith('blob:')) {
           copy.url = '';
         }
         delete copy.blob;
@@ -721,7 +846,14 @@
       btn.addEventListener('click', () => {
         document.querySelectorAll('.format-choice-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
+        saveEditorDraft();
       });
+    });
+
+    // Auto-guardado de borrador al escribir
+    ['editor-post-title', 'editor-post-date', 'editor-post-copy', 'editor-post-hashtags'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', saveEditorDraft);
     });
 
     // Subida de archivos
@@ -1067,7 +1199,7 @@
     if (post.tipo === 'reel') {
       const vid = archivos[0];
       const videoSrc = vid.url || '';
-      const posterSrc = vid.thumb || '';
+      const posterSrc = vid.thumb || createVideoPosterFallback(vid.name || post.titulo);
       mediaBox.innerHTML = `
         <div class="ig-reel-overlay-badge">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
@@ -1152,8 +1284,9 @@
     } else {
       // Post simple (Foto)
       const img = archivos[0];
+      const imgSrc = img.url || img.thumb || '../assets/kori-mark.png';
       mediaBox.innerHTML = `
-        <img class="ig-media-img" src="${img.url}" alt="${post.titulo}">
+        <img class="ig-media-img" src="${imgSrc}" alt="${post.titulo}" onerror="this.src='../assets/kori-mark.png'">
       `;
     }
 
@@ -1437,22 +1570,36 @@
         }
       }
     } else {
-      // Nuevo post
+      // Nuevo post: verificar si hay un borrador guardado para no perder nada tras recargar
+      let draft = null;
+      try {
+        const savedDraft = localStorage.getItem(DRAFT_KEY);
+        if (savedDraft) draft = JSON.parse(savedDraft);
+      } catch (_) {}
+
       if (idInput) idInput.value = '';
-      if (titleInput) titleInput.value = '';
-      if (dateInput) dateInput.value = prefillDate || new Date().toISOString().split('T')[0];
-      if (copyInput) copyInput.value = '';
-      if (hashtagsInput) hashtagsInput.value = `#${calendarState.currentLocalHandle.replace(/\./g, '')} #SantiagoCafes #GastronomiaChile`;
+      if (titleInput) titleInput.value = (draft && draft.titulo) || '';
+      if (dateInput) dateInput.value = (draft && draft.fecha) || prefillDate || new Date().toISOString().split('T')[0];
+      if (copyInput) copyInput.value = (draft && draft.copy) || '';
+      if (hashtagsInput) hashtagsInput.value = (draft && draft.hashtags) || `#${calendarState.currentLocalHandle.replace(/\./g, '')} #SantiagoCafes #GastronomiaChile`;
       if (statusSelect) statusSelect.value = 'pendiente';
       if (urlsInput) urlsInput.value = '';
 
+      const draftFormat = (draft && draft.tipo) || 'post';
       document.querySelectorAll('.format-choice-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.format === 'post');
+        btn.classList.toggle('active', btn.dataset.format === draftFormat);
       });
 
-      // Default sample media
-      tempUploadedMedia = [{ url: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/foto.webp', tipo: 'imagen' }];
+      tempUploadedMedia = [];
       renderMediaThumbnails();
+
+      const progressContainer = document.getElementById('media-upload-progress-container');
+      if (progressContainer) progressContainer.classList.add('hidden');
+      isUploadingMedia = false;
+
+      if (draft && (draft.titulo || draft.copy)) {
+        showCalendarToast('Borrador previo recuperado automáticamente 📝', 'info');
+      }
     }
 
     modal.classList.remove('hidden');
@@ -1468,35 +1615,45 @@
     }
   }
 
-  // Extraer fotograma representativo del video para póster y miniatura
+  // Extraer fotograma representativo del video para póster y miniatura con fallback ultra-rápido
   function extractVideoPoster(file) {
     return new Promise((resolve) => {
+      let resolved = false;
+      const finish = (posterUrl) => {
+        if (!resolved) {
+          resolved = true;
+          resolve(posterUrl || createVideoPosterFallback(file.name));
+        }
+      };
+
+      // Si el navegador no decodifica en 800ms, usar póster canvas generado sin trabar la interfaz
+      const timer = setTimeout(() => {
+        finish(createVideoPosterFallback(file.name));
+      }, 900);
+
       try {
         const video = document.createElement('video');
         const url = URL.createObjectURL(file);
         video.src = url;
         video.muted = true;
         video.playsInline = true;
-        video.preload = 'metadata';
+        video.preload = 'auto';
 
-        let resolved = false;
-        const finish = (posterUrl) => {
-          if (!resolved) {
-            resolved = true;
-            resolve(posterUrl);
+        video.onloadeddata = () => {
+          try {
+            video.currentTime = Math.min(0.5, (video.duration || 1) / 2);
+          } catch (_) {
+            clearTimeout(timer);
+            finish();
           }
         };
 
-        video.onloadedmetadata = () => {
-          const seekTime = Math.min(0.5, (video.duration || 1) / 2);
-          video.currentTime = seekTime;
-        };
-
         video.onseeked = () => {
+          clearTimeout(timer);
           try {
-            let width = video.videoWidth || 720;
-            let height = video.videoHeight || 1280;
-            const maxDim = 1080;
+            let width = video.videoWidth || 640;
+            let height = video.videoHeight || 800;
+            const maxDim = 800;
             if (width > maxDim || height > maxDim) {
               if (width > height) {
                 height = Math.round((height * maxDim) / width);
@@ -1514,15 +1671,19 @@
             const poster = canvas.toDataURL('image/webp', 0.8);
             finish(poster);
           } catch (err) {
-            console.warn('Error capturando fotograma de video:', err);
-            finish('../assets/kori-mark.png');
+            finish();
           }
         };
 
-        video.onerror = () => finish('../assets/kori-mark.png');
-        setTimeout(() => finish('../assets/kori-mark.png'), 3500);
+        video.onerror = () => {
+          clearTimeout(timer);
+          finish();
+        };
+
+        video.load();
       } catch (e) {
-        resolve('../assets/kori-mark.png');
+        clearTimeout(timer);
+        finish();
       }
     });
   }
@@ -1541,7 +1702,7 @@
               width = maxDimension;
             } else {
               width = Math.round((width * maxDimension) / height);
-              height = maxDim;
+              height = maxDimension;
             }
           }
           const canvas = document.createElement('canvas');
@@ -1568,16 +1729,16 @@
 
   // Procesar un archivo individual (video o foto)
   async function processSingleMediaFile(file, onProgress) {
-    const isVideo = file.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
+    const isVideo = file.type && file.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
     const mediaId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+    const objectUrl = URL.createObjectURL(file);
 
     if (isVideo) {
-      if (onProgress) onProgress('Extrayendo fotograma...');
-      const objectUrl = URL.createObjectURL(file);
+      if (onProgress) onProgress('Generando miniatura...');
       const poster = await extractVideoPoster(file);
 
-      if (onProgress) onProgress('Guardando en almacenamiento local...');
-      await saveMediaBlob(mediaId, file, { tipo: 'video', poster, name: file.name });
+      // Guardar en IndexedDB asíncronamente en segundo plano (NUNCA bloquea la interfaz)
+      saveMediaBlob(mediaId, file, { tipo: 'video', poster, name: file.name }).catch(() => {});
 
       if (onProgress) onProgress('Listo ✓');
       return {
@@ -1591,11 +1752,10 @@
         status: 'ready'
       };
     } else {
-      if (onProgress) onProgress('Optimizando WebP...');
+      if (onProgress) onProgress('Optimizando imagen...');
       const compressed = await compressImageToWebQuality(file);
 
-      if (onProgress) onProgress('Guardando...');
-      await saveMediaBlob(mediaId, file, { tipo: 'imagen', poster: compressed.url, name: file.name });
+      saveMediaBlob(mediaId, file, { tipo: 'imagen', poster: compressed.url, name: file.name }).catch(() => {});
 
       if (onProgress) onProgress('Listo ✓');
       return {
@@ -1656,21 +1816,23 @@
 
     activeUploadFilesState = filesState;
     isUploadingMedia = true;
-    updateUploadProgressUI(5, 'Iniciando procesamiento de archivos...', filesState);
+    updateUploadProgressUI(20, 'Preparando archivos multimedia...', filesState);
 
     const totalFiles = rawFiles.length;
 
     for (let i = 0; i < totalFiles; i++) {
       const fItem = filesState[i];
+      const isVideo = fItem.type && fItem.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(fItem.name);
       fItem.status = 'optimizing';
-      fItem.statusText = fItem.type && fItem.type.startsWith('video') ? 'Extrayendo fotograma...' : 'Optimizando WebP...';
-      const pct = Math.round((i / totalFiles) * 85) + 5;
-      updateUploadProgressUI(pct, `Procesando ${i + 1} de ${totalFiles}...`, filesState);
+      fItem.statusText = isVideo ? 'Generando miniatura...' : 'Optimizando WebP...';
+
+      const progressPct = Math.round(((i + 0.4) / totalFiles) * 75) + 20;
+      updateUploadProgressUI(progressPct, `Procesando ${i + 1} de ${totalFiles}...`, filesState);
 
       try {
         const processed = await processSingleMediaFile(fItem.file, (status) => {
           fItem.statusText = status;
-          updateUploadProgressUI(pct, `Procesando ${i + 1} de ${totalFiles}...`, filesState);
+          updateUploadProgressUI(progressPct, `Procesando ${i + 1} de ${totalFiles}...`, filesState);
         });
 
         tempUploadedMedia.push(processed);
@@ -1678,21 +1840,33 @@
         fItem.statusText = 'Listo ✓';
         renderMediaThumbnails();
       } catch (err) {
-        console.error('Error al optimizar archivo:', err);
-        fItem.status = 'loading';
-        fItem.statusText = 'Error';
+        console.error('Error procesando archivo:', err);
+        const isVid = fItem.type && fItem.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(fItem.name);
+        const objUrl = URL.createObjectURL(fItem.file);
+        tempUploadedMedia.push({
+          id: 'media_err_' + Date.now(),
+          tipo: isVid ? 'video' : 'imagen',
+          url: objUrl,
+          thumb: isVid ? createVideoPosterFallback(fItem.name) : objUrl,
+          name: fItem.name,
+          size: fItem.size,
+          status: 'ready'
+        });
+        fItem.status = 'done';
+        fItem.statusText = 'Listo ✓';
+        renderMediaThumbnails();
       }
     }
 
     isUploadingMedia = false;
-    updateUploadProgressUI(100, '¡Todos los archivos optimizados y listos!', filesState);
+    updateUploadProgressUI(100, '¡Archivos listos para publicar!', filesState);
 
     setTimeout(() => {
       const container = document.getElementById('media-upload-progress-container');
       if (container && !isUploadingMedia) {
         container.classList.add('hidden');
       }
-    }, 3500);
+    }, 2500);
 
     if (e.target) e.target.value = '';
   }
@@ -1777,6 +1951,7 @@
     };
 
     savePost(postObj);
+    clearEditorDraft();
     closePostEditor();
     renderCalendar();
 
