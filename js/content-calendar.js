@@ -2449,7 +2449,12 @@
       const slidesHTML = archivos.map((item, idx) => `
         <div class="ig-carousel-slide" data-slide-idx="${idx}">
           ${item.tipo === 'video' ? `
-            <video ${item.url ? `src="${item.url}"` : ''} poster="${item.thumb || ''}" playsinline loop muted preload="auto" data-media-id="${item.id || ''}"></video>
+            <div class="carousel-video-slide-wrap" style="position:relative; width:100%; height:100%;">
+              <video ${(item.url && (item.url.endsWith('.mp4') || item.url.endsWith('.mov') || item.url.endsWith('.webm') || item.url.includes('/animacion') || /\.(mp4|mov|webm)(\?|#|$)/i.test(item.url))) ? `src="${item.url}"` : ''} poster="${item.thumb || ''}" playsinline webkit-playsinline loop muted preload="auto" data-media-id="${item.id || ''}" style="width:100%; height:100%; object-fit:cover; display:block;"></video>
+              <div class="carousel-vid-indicator" style="position:absolute; top:12px; left:12px; background:rgba(0,0,0,0.65); backdrop-filter:blur(4px); color:#fff; padding:4px 8px; border-radius:12px; font-size:11px; z-index:3; display:flex; align-items:center; gap:4px; pointer-events:none;">
+                <span>🎬 Video</span>
+              </div>
+            </div>
           ` : `
             <img src="${item.url || item.thumb || '../assets/kori-mark.png'}" alt="Slide">
           `}
@@ -2470,25 +2475,66 @@
         ` : ''}
       `;
 
-      // Cargar videos de carrusel desde memoria o IndexedDB
+      // Cargar videos de carrusel desde URL remota o memoria / IndexedDB
       mediaBox.querySelectorAll('video[data-media-id]').forEach(v => {
         const mediaId = v.dataset.mediaId;
-        const currentSrc = v.src || v.getAttribute('src');
+        const rawAttr = (v.getAttribute('src') || '').trim();
+        const isRealVideoSrc = rawAttr && (
+          rawAttr.endsWith('.mp4') || 
+          rawAttr.endsWith('.mov') || 
+          rawAttr.endsWith('.webm') || 
+          rawAttr.includes('/animacion') || 
+          /\.(mp4|mov|webm)(\?|#|$)/i.test(rawAttr)
+        );
+
         const loadAndPlayCarouselVid = (url) => {
           if (!v || !url) return;
-          v.src = url;
-          v.load();
-          v.muted = true;
-          v.play().catch(() => {});
+          if (v.src !== url) {
+            v.src = url;
+            v.load();
+          }
+          v.muted = calendarState.isReelMuted;
+          const parentSlide = v.closest('.ig-carousel-slide');
+          const slideIdx = parentSlide ? parseInt(parentSlide.dataset.slideIdx, 10) : 0;
+          if (slideIdx === calendarState.carouselSlideIndex) {
+            v.play().catch(() => {});
+          }
         };
 
-        if (currentSrc && !currentSrc.startsWith('blob:')) {
-          loadAndPlayCarouselVid(currentSrc);
+        if (isRealVideoSrc) {
+          loadAndPlayCarouselVid(rawAttr);
+        } else if (mediaId && mediaBlobUrlCache.has(mediaId)) {
+          loadAndPlayCarouselVid(mediaBlobUrlCache.get(mediaId));
         } else if (mediaId) {
           getMediaObjectUrl(mediaId).then(url => {
-            if (url) loadAndPlayCarouselVid(url);
+            if (url) {
+              loadAndPlayCarouselVid(url);
+              // Subir a la nube en segundo plano si aún no tenía URL pública
+              getMediaBlob(mediaId).then(rec => {
+                if (rec && (rec.blob || rec.buffer)) {
+                  const b = rec.blob || new Blob([rec.buffer], { type: rec.mimeType || 'video/mp4' });
+                  uploadMediaFileToCloud(b, post.localId || calendarState.currentLocalId, post.id, rec.name || 'video.mp4', b.type || 'video/mp4')
+                    .then(cloudUrl => {
+                      const matchArch = post.archivos && post.archivos.find(a => a.id === mediaId);
+                      if (matchArch) {
+                        matchArch.url = cloudUrl;
+                        savePost(post);
+                      }
+                    }).catch(() => {});
+                }
+              }).catch(() => {});
+            }
           });
         }
+
+        // Tap en el video para alternar play/pausa
+        v.addEventListener('click', () => {
+          if (v.paused) {
+            v.play().catch(() => {});
+          } else {
+            v.pause();
+          }
+        });
       });
 
       setupCarouselControls(archivos.length);
@@ -2683,6 +2729,19 @@
           dot.classList.toggle('active', idx === calendarState.carouselSlideIndex);
         });
       }
+
+      // Reproducir el video del slide activo y pausar los otros slides
+      wrap.querySelectorAll('.ig-carousel-slide').forEach((slide, idx) => {
+        const vid = slide.querySelector('video');
+        if (vid) {
+          if (idx === calendarState.carouselSlideIndex) {
+            vid.muted = calendarState.isReelMuted;
+            vid.play().catch(() => {});
+          } else {
+            vid.pause();
+          }
+        }
+      });
     };
 
     if (prevBtn) {
@@ -2883,7 +2942,7 @@
           tempUploadedMedia = cleanInvalidMediaItems(post.archivos);
           // Restaurar URLs de video en memoria desde mediaBlobUrlCache o IndexedDB
           tempUploadedMedia.forEach(m => {
-            if (m.tipo === 'video' && m.id && !m.url) {
+            if (m.tipo === 'video' && m.id && (!m.url || m.url.endsWith('.webp') || m.url.endsWith('.jpg'))) {
               if (mediaBlobUrlCache.has(m.id)) {
                 m.url = mediaBlobUrlCache.get(m.id);
               } else {
