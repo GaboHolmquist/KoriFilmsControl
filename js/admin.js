@@ -1532,7 +1532,7 @@
   initInactivityListeners();
   checkSession();
 
-  // Prevenir zoom-out y gestos de pellizco accidentales en Mac trackpad y pantallas táctiles
+  // Prevenir zoom-out y gestos de pellizco accidentales en Mac trackpad
   window.addEventListener('wheel', (e) => {
     if (e.ctrlKey) e.preventDefault();
   }, { passive: false });
@@ -1540,14 +1540,5 @@
   document.addEventListener('gesturestart', (e) => e.preventDefault());
   document.addEventListener('gesturechange', (e) => e.preventDefault());
   document.addEventListener('gestureend', (e) => e.preventDefault());
-
-  let lastTouchEndAdmin = 0;
-  document.addEventListener('touchend', (e) => {
-    const now = Date.now();
-    if (now - lastTouchEndAdmin <= 300) {
-      e.preventDefault();
-    }
-    lastTouchEndAdmin = now;
-  }, false);
 
 })();

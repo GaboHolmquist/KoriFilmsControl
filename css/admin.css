@@ -72,11 +72,109 @@
       font-weight: 600;
       letter-spacing: 0.05em;
       border: 1px solid rgba(152, 165, 132, 0.3);
+      white-space: nowrap;
     }
     .topbar-actions {
       display: flex;
       align-items: center;
       gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 768px) {
+      .topbar {
+        padding: 10px 14px;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+      .topbar-brand {
+        justify-content: space-between;
+        width: 100%;
+      }
+      .topbar-actions {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+      }
+      .topbar-actions .btn {
+        padding: 6px 10px;
+        font-size: 0.78rem;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+    }
+
+    /* Banner Destacado Móvil para el Gestor de Contenido */
+    .gestor-mobile-banner {
+      background: linear-gradient(135deg, rgba(220, 39, 67, 0.16) 0%, rgba(99, 102, 241, 0.16) 100%);
+      border: 1.5px solid rgba(220, 39, 67, 0.4);
+      border-radius: var(--radius);
+      padding: 14px 18px;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 4px 20px rgba(220, 39, 67, 0.15);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .gestor-mobile-banner:hover {
+      transform: translateY(-2px);
+      border-color: rgba(220, 39, 67, 0.7);
+      box-shadow: 0 6px 25px rgba(220, 39, 67, 0.28);
+    }
+
+    .gestor-banner-content {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .gestor-banner-icon {
+      font-size: 1.8rem;
+      line-height: 1;
+      filter: drop-shadow(0 2px 8px rgba(0,0,0,0.4));
+    }
+
+    .gestor-banner-title {
+      font-size: 0.96rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.2px;
+    }
+
+    .gestor-banner-sub {
+      font-size: 0.78rem;
+      color: rgba(255, 255, 255, 0.75);
+      margin-top: 2px;
+    }
+
+    .gestor-banner-btn {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      .gestor-mobile-banner {
+        padding: 12px 14px;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+      }
+      .gestor-banner-btn {
+        width: 100%;
+        justify-content: center;
+      }
     }
     .btn {
       font-family: inherit;

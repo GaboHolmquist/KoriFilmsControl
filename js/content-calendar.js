@@ -1344,6 +1344,16 @@
         </div>
       `;
 
+      // Clic o tap en la celda del día (ideal para dispositivos táctiles/móviles)
+      cell.addEventListener('click', (e) => {
+        if (e.target.closest('.day-add-btn') || e.target.closest('.cal-post-thumb-item')) return;
+        if (dayPosts.length > 0) {
+          openInstagramPreview(dayPosts[0].id);
+        } else if (calendarState.userRole === 'superadmin' && dayMarker) {
+          openPostEditor(null, dateStr);
+        }
+      });
+
       // Clic derecho exclusivo para Superadmin para cambiar color del día
       if (calendarState.userRole === 'superadmin') {
         cell.addEventListener('contextmenu', (e) => {
@@ -3049,11 +3059,29 @@
     openCalendar({ localId, localName });
   };
 
-  // Pre-inicializar modales en el DOM
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureModalsDOM);
-  } else {
+  // Pre-inicializar modales en el DOM y verificar auto-apertura por URL
+  function initCalendarModule() {
     ensureModalsDOM();
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const isAutoOpen = urlParams.get('gestor') === '1' || 
+                         urlParams.get('gestor') === 'true' || 
+                         urlParams.get('tab') === 'gestor' || 
+                         urlParams.get('calendario') === '1' ||
+                         window.location.hash === '#gestor' || 
+                         window.location.hash === '#calendario';
+      if (isAutoOpen) {
+        setTimeout(() => {
+          openCalendar();
+        }, 150);
+      }
+    } catch (_) {}
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initCalendarModule);
+  } else {
+    initCalendarModule();
   }
 
 })();

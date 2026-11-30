@@ -12,8 +12,8 @@
   <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="512x512" href="../favicon.png">
   <link rel="apple-touch-icon" href="../favicon.png">
-  <link rel="stylesheet" href="../css/admin.css?v=2">
-  <link rel="stylesheet" href="../css/content-calendar.css?v=15">
+  <link rel="stylesheet" href="../css/admin.css?v=3">
+  <link rel="stylesheet" href="../css/content-calendar.css?v=16">
   <script src="../js/vendor/sdk.min.js"></script>
   <script>
     // Guardia de sesión inmediata: si no hay sesión activa, redirige a login central sin flashes
@@ -77,6 +77,20 @@
       </div>
     </div>
     
+    <!-- Acceso Rápido al Gestor de Contenido Instagram (Óptimo para Móviles y Escritorio) -->
+    <div class="gestor-mobile-banner" id="gestorMobileBanner" onclick="openInstagramCalendar()" role="button" tabindex="0" title="Abrir Calendario y Gestor de Contenido de Instagram">
+      <div class="gestor-banner-content">
+        <div class="gestor-banner-icon">📸</div>
+        <div class="gestor-banner-text">
+          <div class="gestor-banner-title">Gestor de Contenido & Calendario Instagram</div>
+          <div class="gestor-banner-sub">Revisa reels, fotos, carruseles y gestiona anotaciones de edición</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-instagram gestor-banner-btn" style="pointer-events:none;">
+        Abrir Gestor ➔
+      </button>
+    </div>
+
     <!-- Stats de Menú -->
     <div class="stats-bar" style="margin-bottom: 12px;">
       <div class="stat-card">
@@ -249,7 +263,7 @@
     <span id="toastMsg">Guardado con éxito</span>
   </div>
 
-  <script src="../js/content-calendar.js?v=15"></script>
-  <script src="../js/admin.js?v=12"></script>
+  <script src="../js/content-calendar.js?v=16"></script>
+  <script src="../js/admin.js?v=13"></script>
 </body>
 </html>
