@@ -468,14 +468,161 @@
   }
 
   // ==============================================================================
-  // SINCRONIZACIÓN EN LA NUBE (DESKTOP <-> MÓVIL)
+  // SINCRONIZACIÓN EN LA NUBE Y ALMACENAMIENTO (SUPABASE STORAGE + POSTGRES)
   // ==============================================================================
   const SYNC_PREFIX_POSTS = '__kfc_cal_sync_posts:';
   const SYNC_PREFIX_MARKERS = '__kfc_cal_sync_markers:';
+  const SYNC_CHUNK_PREFIX = '__kfc_ck:';
   const CLOUD_API_URL = 'https://bkubdcfhgivgmckblsyt.supabase.co';
   const CLOUD_API_KEY = atob('c2JfcHVibGlzaGFibGVfNVNGNUo4eV9yMUtXSlRVMWFUXzQzd19WRUtoZGlxUw==');
 
   let isSyncing = false;
+
+  function getSupabaseClient() {
+    try {
+      const sdk = window.supabase || window._dbSdk;
+      if (!sdk || !sdk.createClient) return null;
+      return sdk.createClient(CLOUD_API_URL, CLOUD_API_KEY);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function dataURLToBlob(dataurl) {
+    try {
+      if (!dataurl || typeof dataurl !== 'string') return null;
+      const parts = dataurl.split(',');
+      if (parts.length < 2) return null;
+      const mimeMatch = parts[0].match(/:(.*?);/);
+      const mime = mimeMatch ? mimeMatch[1] : 'image/webp';
+      const bstr = atob(parts[1]);
+      let n = bstr.length;
+      const u8arr = new Uint8Array(n);
+      while (n--) {
+        u8arr[n] = bstr.charCodeAt(n);
+      }
+      return new Blob([u8arr], { type: mime });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function uploadMediaFileToCloud(fileOrBlob, localId, postId, fileName, contentType) {
+    const client = getSupabaseClient();
+    if (!client || !client.storage) {
+      throw new Error('Supabase Storage client no disponible');
+    }
+
+    const cleanName = (fileName || 'archivo').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const uniqueSuffix = Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const storagePath = `calendario/${localId || 'tencha'}/${postId || 'general'}/${uniqueSuffix}_${cleanName}`;
+
+    const { data, error } = await client.storage
+      .from('media')
+      .upload(storagePath, fileOrBlob, {
+        contentType: contentType || fileOrBlob.type || 'application/octet-stream',
+        cacheControl: '3600',
+        upsert: true
+      });
+
+    if (error) {
+      console.error('Error subiendo archivo a Supabase Storage:', error);
+      throw error;
+    }
+
+    const publicUrl = `${CLOUD_API_URL}/storage/v1/object/public/media/${storagePath}`;
+    return publicUrl;
+  }
+
+  function compressImageToWebQualityBlob(file, maxDimension = 1080, quality = 0.82) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        URL.revokeObjectURL(objUrl);
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        canvas.toBlob((blob) => {
+          if (blob && blob.size > 0) {
+            resolve({ blob, type: 'image/webp' });
+          } else {
+            canvas.toBlob((jpgBlob) => {
+              resolve({ blob: jpgBlob || file, type: 'image/jpeg' });
+            }, 'image/jpeg', 0.85);
+          }
+        }, 'image/webp', quality);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objUrl);
+        resolve({ blob: file, type: file.type || 'image/jpeg' });
+      };
+      img.src = objUrl;
+    });
+  }
+
+  async function autoMigrateLocalMediaToCloud() {
+    try {
+      const all = getAllPosts();
+      let modified = false;
+      const targetLocal = calendarState.currentLocalId || 'tencha';
+      for (let p = 0; p < all.length; p++) {
+        const post = all[p];
+        if (!post.archivos || !Array.isArray(post.archivos)) continue;
+        for (let a = 0; a < post.archivos.length; a++) {
+          const arch = post.archivos[a];
+          // Si el thumb es base64 data URL, subirlo a Supabase Storage
+          if (arch.thumb && arch.thumb.startsWith('data:image/')) {
+            try {
+              const b = dataURLToBlob(arch.thumb);
+              if (b) {
+                const cloudThumb = await uploadMediaFileToCloud(b, post.localId || targetLocal, post.id, `${arch.tipo || 'foto'}_thumb.webp`, 'image/webp');
+                arch.thumb = cloudThumb;
+                if (!arch.url || arch.url.startsWith('blob:') || arch.url.startsWith('data:')) {
+                  arch.url = cloudThumb;
+                }
+                modified = true;
+              }
+            } catch (eThumb) {
+              console.warn('Migración de miniatura local omitida:', eThumb);
+            }
+          }
+          // Si es video y solo tiene blob local o URL vacía, intentar extraer de IndexedDB y subir a Supabase
+          if (arch.tipo === 'video' && (!arch.url || arch.url.startsWith('blob:'))) {
+            try {
+              const storedBlob = await getMediaBlob(arch.id);
+              if (storedBlob && (storedBlob.blob || storedBlob.buffer)) {
+                const fileBlob = storedBlob.blob || new Blob([storedBlob.buffer], { type: storedBlob.mimeType || 'video/mp4' });
+                const cloudVid = await uploadMediaFileToCloud(fileBlob, post.localId || targetLocal, post.id, arch.name || 'video.mp4', fileBlob.type || 'video/mp4');
+                arch.url = cloudVid;
+                modified = true;
+              }
+            } catch (eVid) {
+              console.warn('Migración de video IndexedDB omitida:', eVid);
+            }
+          }
+        }
+      }
+      if (modified) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+        await pushCalendarToCloud();
+        renderCalendar();
+      }
+    } catch (_) {}
+  }
 
   function updateSyncButtonUI(syncing) {
     const btn = document.getElementById('btn-sync-cloud');
@@ -534,6 +681,16 @@
         } else {
           const merged = { ...cp, ...local };
           if (!merged.notas && cp.notas) merged.notas = cp.notas;
+          // Si la nube tiene URLs públicas reales de Supabase Storage y local no las tiene, preservarlas
+          if (cp.archivos && Array.isArray(cp.archivos) && local.archivos && Array.isArray(local.archivos)) {
+            merged.archivos = local.archivos.map((la, idx) => {
+              const ca = cp.archivos[idx];
+              if (ca && ca.url && ca.url.startsWith('https://') && (!la.url || la.url.startsWith('blob:'))) {
+                return { ...la, url: ca.url, thumb: ca.thumb || la.thumb };
+              }
+              return la;
+            });
+          }
           postMap.set(cp.id, merged);
         }
       }
@@ -546,37 +703,65 @@
     const sanitizedPosts = allPosts.map(sanitizePostForLocalStorage);
     const allMarkers = getAllDayMarkers();
 
-    // 1. Enviar posts a la nube
+    // 1. Enviar posts a la nube mediante fragmentos seguros (<2000 chars por fila para respetar Postgres B-Tree)
     const postsPayload = {
       timestamp: Date.now(),
       posts: sanitizedPosts
     };
+    const jsonStr = JSON.stringify(postsPayload);
+    const CHUNK_SIZE = 2000;
+    const totalChunks = Math.ceil(jsonStr.length / CHUNK_SIZE);
+    const batchId = Date.now();
+
     try {
-      const resP = await fetch(`${CLOUD_API_URL}/rest/v1/visitas`, {
-        method: 'POST',
-        headers: {
-          'apikey': CLOUD_API_KEY,
-          'Authorization': `Bearer ${CLOUD_API_KEY}`,
-          'Content-Type': 'application/json',
-          'Prefer': 'return=representation'
-        },
-        body: JSON.stringify({
-          visitor_id: SYNC_PREFIX_POSTS + JSON.stringify(postsPayload),
-          es_recurrente: false
-        })
-      });
-      if (resP.ok) {
-        const data = await resP.json();
-        if (data && data[0] && data[0].id) {
-          fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_POSTS}*&id=lt.${data[0].id}`, {
-            method: 'DELETE',
-            headers: {
-              'apikey': CLOUD_API_KEY,
-              'Authorization': `Bearer ${CLOUD_API_KEY}`
-            }
-          }).catch(() => {});
-        }
+      for (let i = 0; i < totalChunks; i++) {
+        const slice = jsonStr.substring(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+        const chunkVisitorId = `${SYNC_CHUNK_PREFIX}${batchId}:${i}:${totalChunks}:${slice}`;
+        await fetch(`${CLOUD_API_URL}/rest/v1/visitas`, {
+          method: 'POST',
+          headers: {
+            'apikey': CLOUD_API_KEY,
+            'Authorization': `Bearer ${CLOUD_API_KEY}`,
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal'
+          },
+          body: JSON.stringify({
+            visitor_id: chunkVisitorId,
+            es_recurrente: false
+          })
+        });
       }
+
+      // Si el JSON total mide menos de 3500 bytes, también guardar en formato clásico para compatibilidad
+      if (jsonStr.length < 3500) {
+        fetch(`${CLOUD_API_URL}/rest/v1/visitas`, {
+          method: 'POST',
+          headers: {
+            'apikey': CLOUD_API_KEY,
+            'Authorization': `Bearer ${CLOUD_API_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            visitor_id: SYNC_PREFIX_POSTS + jsonStr,
+            es_recurrente: false
+          })
+        }).catch(() => {});
+      }
+
+      // Limpiar fragmentos antiguos (mantener solo los más recientes)
+      fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_CHUNK_PREFIX}*&order=id.desc&limit=100`, {
+        headers: { 'apikey': CLOUD_API_KEY, 'Authorization': `Bearer ${CLOUD_API_KEY}` }
+      }).then(r => r.json()).then(rows => {
+        if (Array.isArray(rows) && rows.length > 30) {
+          const toDelete = rows.slice(30).map(r => r.id);
+          if (toDelete.length > 0) {
+            fetch(`${CLOUD_API_URL}/rest/v1/visitas?id=in.(${toDelete.join(',')})`, {
+              method: 'DELETE',
+              headers: { 'apikey': CLOUD_API_KEY, 'Authorization': `Bearer ${CLOUD_API_KEY}` }
+            }).catch(() => {});
+          }
+        }
+      }).catch(() => {});
     } catch (e1) {
       console.warn('Advertencia subiendo posts a la nube:', e1);
     }
@@ -620,26 +805,88 @@
   async function pullCalendarFromCloud() {
     let changed = false;
 
-    // 1. Obtener posts más recientes de la nube
+    // 1. Obtener posts más recientes de la nube (vía fragmentos o legado)
     try {
-      const resP = await fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_POSTS}*&order=id.desc&limit=1`, {
+      let cloudPosts = null;
+
+      // A) Intentar leer fragmentos seguros más recientes
+      const resChunks = await fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_CHUNK_PREFIX}*&order=id.desc&limit=100`, {
         headers: {
           'apikey': CLOUD_API_KEY,
           'Authorization': `Bearer ${CLOUD_API_KEY}`
         }
       });
-      if (resP.ok) {
-        const dataP = await resP.json();
-        if (dataP && dataP[0] && dataP[0].visitor_id) {
-          const raw = dataP[0].visitor_id.substring(SYNC_PREFIX_POSTS.length);
-          const parsed = JSON.parse(raw);
-          if (parsed && Array.isArray(parsed.posts) && parsed.posts.length > 0) {
-            const localPosts = getAllPosts();
-            const merged = mergePosts(localPosts, parsed.posts);
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-            changed = true;
+
+      if (resChunks.ok) {
+        const rows = await resChunks.json();
+        if (Array.isArray(rows) && rows.length > 0) {
+          const chunksByBatch = {};
+          for (let i = 0; i < rows.length; i++) {
+            const r = rows[i];
+            const match = r.visitor_id.match(/^__kfc_ck:(\d+):(\d+):(\d+):([\s\S]*)$/);
+            if (match) {
+              const bId = match[1];
+              const idx = match[2];
+              const total = match[3];
+              const slice = match[4];
+              if (!chunksByBatch[bId]) {
+                chunksByBatch[bId] = { total: parseInt(total, 10), parts: {} };
+              }
+              chunksByBatch[bId].parts[parseInt(idx, 10)] = slice;
+            }
+          }
+
+          const sortedBatches = Object.keys(chunksByBatch).sort((a, b) => Number(b) - Number(a));
+          for (let b = 0; b < sortedBatches.length; b++) {
+            const batch = chunksByBatch[sortedBatches[b]];
+            let complete = true;
+            let fullJson = '';
+            for (let k = 0; k < batch.total; k++) {
+              if (typeof batch.parts[k] === 'undefined') {
+                complete = false;
+                break;
+              }
+              fullJson += batch.parts[k];
+            }
+            if (complete) {
+              try {
+                const parsed = JSON.parse(fullJson);
+                if (parsed && Array.isArray(parsed.posts) && parsed.posts.length > 0) {
+                  cloudPosts = parsed.posts;
+                  break;
+                }
+              } catch (_) {}
+            }
           }
         }
+      }
+
+      // B) Si no se encontraron fragmentos, consultar formato legado
+      if (!cloudPosts) {
+        const resP = await fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_POSTS}*&order=id.desc&limit=1`, {
+          headers: {
+            'apikey': CLOUD_API_KEY,
+            'Authorization': `Bearer ${CLOUD_API_KEY}`
+          }
+        });
+        if (resP.ok) {
+          const dataP = await resP.json();
+          if (dataP && dataP[0] && dataP[0].visitor_id) {
+            const raw = dataP[0].visitor_id.substring(SYNC_PREFIX_POSTS.length);
+            const parsed = JSON.parse(raw);
+            if (parsed && Array.isArray(parsed.posts) && parsed.posts.length > 0) {
+              cloudPosts = parsed.posts;
+            }
+          }
+        }
+      }
+
+      // Fusionar si obtuvimos posts de la nube
+      if (cloudPosts && Array.isArray(cloudPosts) && cloudPosts.length > 0) {
+        const localPosts = getAllPosts();
+        const merged = mergePosts(localPosts, cloudPosts);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        changed = true;
       }
     } catch (errP) {
       console.warn('Advertencia descargando posts de la nube:', errP);
@@ -2015,18 +2262,36 @@
           const newMediaId = vid.id || ('media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
           const newObjectUrl = URL.createObjectURL(file);
           mediaBlobUrlCache.set(newMediaId, newObjectUrl);
-
-          // Guardar en IndexedDB como ArrayBuffer para persistencia total
-          saveMediaBlob(newMediaId, file, { tipo: 'video', poster: posterSrc, name: file.name }).catch(() => {});
-
-          vid.id = newMediaId;
-          vid.url = newObjectUrl;
-          vid.hasBlob = true;
-          vid.name = file.name;
-
-          savePost(post);
           startVideoPlayback(newObjectUrl);
-          showCalendarToast('✓ Video vinculado con éxito. Reproduciendo...', 'success');
+          showCalendarToast('⏳ Subiendo video a la nube para sincronizar en todos tus dispositivos...', 'info');
+
+          try {
+            const cloudVidUrl = await uploadMediaFileToCloud(
+              file,
+              post.localId || calendarState.currentLocalId,
+              post.id,
+              file.name,
+              file.type || 'video/mp4'
+            );
+            vid.id = newMediaId;
+            vid.url = cloudVidUrl;
+            vid.hasBlob = true;
+            vid.name = file.name;
+            savePost(post);
+            startVideoPlayback(cloudVidUrl);
+            showCalendarToast('✓ Video guardado en la nube con éxito', 'success');
+          } catch (errUp) {
+            console.warn('Error subiendo video a la nube, guardando respaldo local:', errUp);
+            saveMediaBlob(newMediaId, file, { tipo: 'video', poster: posterSrc, name: file.name }).catch(() => {});
+            vid.id = newMediaId;
+            vid.url = newObjectUrl;
+            vid.hasBlob = true;
+            vid.name = file.name;
+            savePost(post);
+            showCalendarToast('✓ Video vinculado localmente', 'warning');
+          } finally {
+            if (spinner) spinner.style.display = 'none';
+          }
         });
       }
 
@@ -2221,7 +2486,6 @@
           const newMediaId = vid.id || ('media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
           const newObjectUrl = URL.createObjectURL(file);
           mediaBlobUrlCache.set(newMediaId, newObjectUrl);
-          await saveMediaBlob(newMediaId, file, { tipo: 'video', name: file.name });
           vid.id = newMediaId;
           vid.url = newObjectUrl;
           vid.hasBlob = true;
@@ -2230,7 +2494,23 @@
           savePost(post);
           renderCalendar();
           openInstagramPreview(postId);
-          showCalendarToast('✓ Video vinculado con éxito. Reproduciendo...', 'success');
+          showCalendarToast('⏳ Subiendo video a la nube...', 'info');
+
+          try {
+            const cloudVidUrl = await uploadMediaFileToCloud(
+              file,
+              post.localId || calendarState.currentLocalId,
+              post.id,
+              file.name,
+              file.type || 'video/mp4'
+            );
+            vid.url = cloudVidUrl;
+            savePost(post);
+            showCalendarToast('✓ Video guardado en la nube con éxito', 'success');
+          } catch (errUp) {
+            console.warn('Error subiendo video a la nube:', errUp);
+            saveMediaBlob(newMediaId, file, { tipo: 'video', name: file.name }).catch(() => {});
+          }
         });
       }
 
@@ -2690,46 +2970,77 @@
     });
   }
 
-  // Procesar un archivo individual (video o foto)
+  // Procesar un archivo individual (video o foto) con subida a Supabase Storage
   async function processSingleMediaFile(file, onProgress) {
     const isVideo = file.type && file.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
     const mediaId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
     const objectUrl = URL.createObjectURL(file);
-    // Registrar inmediatamente en la caché en memoria para disponibilidad en 0ms
     mediaBlobUrlCache.set(mediaId, objectUrl);
 
-    if (isVideo) {
-      if (onProgress) onProgress('Generando miniatura...');
-      const poster = await extractVideoPoster(file);
+    const localId = calendarState.currentLocalId || 'tencha';
+    const targetPostId = (document.getElementById('edit-post-id')?.value || '').trim() || ('post_' + Date.now());
 
-      // Guardar en IndexedDB asíncronamente en segundo plano (NUNCA bloquea la interfaz)
-      saveMediaBlob(mediaId, file, { tipo: 'video', poster, name: file.name }).catch(() => {});
+    if (isVideo) {
+      if (onProgress) onProgress('Subiendo video al servidor...');
+      let cloudVidUrl = '';
+      try {
+        cloudVidUrl = await uploadMediaFileToCloud(file, localId, targetPostId, file.name, file.type || 'video/mp4');
+      } catch (errUp) {
+        console.warn('Fallo al subir video a Supabase Storage, fallback local:', errUp);
+        cloudVidUrl = objectUrl;
+      }
+
+      if (onProgress) onProgress('Generando póster...');
+      const poster = await extractVideoPoster(file);
+      let cloudPosterUrl = poster;
+      if (poster && poster.startsWith('data:image/')) {
+        try {
+          const posterBlob = dataURLToBlob(poster);
+          if (posterBlob) {
+            cloudPosterUrl = await uploadMediaFileToCloud(posterBlob, localId, targetPostId, 'poster.webp', 'image/webp');
+          }
+        } catch (_) {}
+      }
+
+      // Guardar también en IndexedDB asíncronamente como respaldo
+      saveMediaBlob(mediaId, file, { tipo: 'video', poster: cloudPosterUrl || poster, name: file.name }).catch(() => {});
 
       if (onProgress) onProgress('Listo ✓');
       return {
         id: mediaId,
         tipo: 'video',
-        url: objectUrl,
-        thumb: poster,
+        url: cloudVidUrl || objectUrl,
+        thumb: cloudPosterUrl || poster,
         name: file.name,
         size: file.size,
         hasBlob: true,
         status: 'ready'
       };
     } else {
-      if (onProgress) onProgress('Optimizando imagen...');
-      const compressed = await compressImageToWebQuality(file);
+      if (onProgress) onProgress('Optimizando foto a WebP...');
+      const { blob: compressedBlob, type: compType } = await compressImageToWebQualityBlob(file);
 
-      saveMediaBlob(mediaId, file, { tipo: 'imagen', poster: compressed.url, name: file.name }).catch(() => {});
+      if (onProgress) onProgress('Subiendo foto al servidor...');
+      let cloudImgUrl = '';
+      try {
+        const ext = compType === 'image/webp' ? 'foto.webp' : 'foto.jpg';
+        cloudImgUrl = await uploadMediaFileToCloud(compressedBlob, localId, targetPostId, ext, compType);
+      } catch (errUp) {
+        console.warn('Fallo al subir foto a Supabase Storage, fallback local:', errUp);
+        const compressed = await compressImageToWebQuality(file);
+        cloudImgUrl = compressed.url;
+      }
+
+      saveMediaBlob(mediaId, compressedBlob, { tipo: 'imagen', poster: cloudImgUrl, name: file.name }).catch(() => {});
 
       if (onProgress) onProgress('Listo ✓');
       return {
         id: mediaId,
         tipo: 'imagen',
-        url: compressed.url,
-        thumb: compressed.url,
+        url: cloudImgUrl,
+        thumb: cloudImgUrl,
         name: file.name,
-        size: file.size,
+        size: compressedBlob.size || file.size,
         hasBlob: true,
         status: 'ready'
       };
@@ -3188,7 +3499,9 @@
         window.history.pushState({ kfcModal: 'calendar' }, '', '#calendario');
       }
       try {
-        syncCalendarCloud('both', true);
+        syncCalendarCloud('both', true).then(() => {
+          autoMigrateLocalMediaToCloud();
+        });
       } catch (_) {}
     }
   }
@@ -3406,7 +3719,9 @@
     ensureModalsDOM();
     try {
       setTimeout(() => {
-        syncCalendarCloud('both', true);
+        syncCalendarCloud('both', true).then(() => {
+          autoMigrateLocalMediaToCloud();
+        });
       }, 300);
     } catch (_) {}
     try {
