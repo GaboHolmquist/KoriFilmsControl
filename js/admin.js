@@ -538,9 +538,11 @@
           .from('visitas')
           .select('visitor_id,es_recurrente');
         if (!error && Array.isArray(data)) {
-          const total = data.length;
+          // Filtrar registros de sincronización interna del calendario
+          const validVisits = data.filter(r => !r.visitor_id || !r.visitor_id.startsWith('__kfc_'));
+          const total = validVisits.length;
           const counts = {};
-          data.forEach(r => {
+          validVisits.forEach(r => {
             counts[r.visitor_id] = (counts[r.visitor_id] || 0) + 1;
           });
           const unicos = Object.keys(counts).length;

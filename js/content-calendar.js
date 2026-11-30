@@ -466,6 +466,215 @@
       .replace(/'/g, '&#39;');
   }
 
+  // ==============================================================================
+  // SINCRONIZACIÓN EN LA NUBE (DESKTOP <-> MÓVIL)
+  // ==============================================================================
+  const SYNC_PREFIX_POSTS = '__kfc_cal_sync_posts:';
+  const SYNC_PREFIX_MARKERS = '__kfc_cal_sync_markers:';
+  const CLOUD_API_URL = 'https://bkubdcfhgivgmckblsyt.supabase.co';
+  const CLOUD_API_KEY = atob('c2JfcHVibGlzaGFibGVfNVNGNUo4eV9yMUtXSlRVMWFUXzQzd19WRUtoZGlxUw==');
+
+  let isSyncing = false;
+
+  function updateSyncButtonUI(syncing) {
+    const btn = document.getElementById('btn-sync-cloud');
+    const icon = document.getElementById('sync-icon');
+    if (!btn || !icon) return;
+
+    if (syncing) {
+      btn.classList.add('syncing');
+      icon.textContent = '⏳';
+      const textSpan = btn.querySelector('.btn-text');
+      if (textSpan) textSpan.textContent = 'Sincronizando...';
+    } else {
+      btn.classList.remove('syncing');
+      icon.textContent = '☁️';
+      const textSpan = btn.querySelector('.btn-text');
+      if (textSpan) textSpan.textContent = 'Sincronizar';
+    }
+  }
+
+  function mergePosts(localPosts, cloudPosts) {
+    if (!Array.isArray(cloudPosts) || cloudPosts.length === 0) return localPosts;
+    const postMap = new Map();
+    // Añadir locales primero
+    (localPosts || []).forEach(p => {
+      if (p && p.id) postMap.set(p.id, p);
+    });
+    // Fusionar con datos de la nube
+    cloudPosts.forEach(cp => {
+      if (!cp || !cp.id) return;
+      if (!postMap.has(cp.id)) {
+        postMap.set(cp.id, cp);
+      } else {
+        const local = postMap.get(cp.id);
+        postMap.set(cp.id, { ...local, ...cp });
+      }
+    });
+    return Array.from(postMap.values());
+  }
+
+  async function pushCalendarToCloud() {
+    const allPosts = getAllPosts();
+    const sanitizedPosts = allPosts.map(sanitizePostForLocalStorage);
+    const allMarkers = getAllDayMarkers();
+
+    // 1. Enviar posts a la nube
+    const postsPayload = {
+      timestamp: Date.now(),
+      posts: sanitizedPosts
+    };
+    try {
+      const resP = await fetch(`${CLOUD_API_URL}/rest/v1/visitas`, {
+        method: 'POST',
+        headers: {
+          'apikey': CLOUD_API_KEY,
+          'Authorization': `Bearer ${CLOUD_API_KEY}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=representation'
+        },
+        body: JSON.stringify({
+          visitor_id: SYNC_PREFIX_POSTS + JSON.stringify(postsPayload),
+          es_recurrente: false
+        })
+      });
+      if (resP.ok) {
+        const data = await resP.json();
+        if (data && data[0] && data[0].id) {
+          fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_POSTS}*&id=lt.${data[0].id}`, {
+            method: 'DELETE',
+            headers: {
+              'apikey': CLOUD_API_KEY,
+              'Authorization': `Bearer ${CLOUD_API_KEY}`
+            }
+          }).catch(() => {});
+        }
+      }
+    } catch (e1) {
+      console.warn('Advertencia subiendo posts a la nube:', e1);
+    }
+
+    // 2. Enviar markers a la nube
+    const markersPayload = {
+      timestamp: Date.now(),
+      markers: allMarkers
+    };
+    try {
+      const resM = await fetch(`${CLOUD_API_URL}/rest/v1/visitas`, {
+        method: 'POST',
+        headers: {
+          'apikey': CLOUD_API_KEY,
+          'Authorization': `Bearer ${CLOUD_API_KEY}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=representation'
+        },
+        body: JSON.stringify({
+          visitor_id: SYNC_PREFIX_MARKERS + JSON.stringify(markersPayload),
+          es_recurrente: false
+        })
+      });
+      if (resM.ok) {
+        const dataM = await resM.json();
+        if (dataM && dataM[0] && dataM[0].id) {
+          fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_MARKERS}*&id=lt.${dataM[0].id}`, {
+            method: 'DELETE',
+            headers: {
+              'apikey': CLOUD_API_KEY,
+              'Authorization': `Bearer ${CLOUD_API_KEY}`
+            }
+          }).catch(() => {});
+        }
+      }
+    } catch (e2) {
+      console.warn('Advertencia subiendo markers a la nube:', e2);
+    }
+  }
+
+  async function pullCalendarFromCloud() {
+    let changed = false;
+
+    // 1. Obtener posts más recientes de la nube
+    try {
+      const resP = await fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_POSTS}*&order=id.desc&limit=1`, {
+        headers: {
+          'apikey': CLOUD_API_KEY,
+          'Authorization': `Bearer ${CLOUD_API_KEY}`
+        }
+      });
+      if (resP.ok) {
+        const dataP = await resP.json();
+        if (dataP && dataP[0] && dataP[0].visitor_id) {
+          const raw = dataP[0].visitor_id.substring(SYNC_PREFIX_POSTS.length);
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.posts) && parsed.posts.length > 0) {
+            const localPosts = getAllPosts();
+            const merged = mergePosts(localPosts, parsed.posts);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+            changed = true;
+          }
+        }
+      }
+    } catch (errP) {
+      console.warn('Advertencia descargando posts de la nube:', errP);
+    }
+
+    // 2. Obtener markers de la nube
+    try {
+      const resM = await fetch(`${CLOUD_API_URL}/rest/v1/visitas?visitor_id=like.${SYNC_PREFIX_MARKERS}*&order=id.desc&limit=1`, {
+        headers: {
+          'apikey': CLOUD_API_KEY,
+          'Authorization': `Bearer ${CLOUD_API_KEY}`
+        }
+      });
+      if (resM.ok) {
+        const dataM = await resM.json();
+        if (dataM && dataM[0] && dataM[0].visitor_id) {
+          const rawM = dataM[0].visitor_id.substring(SYNC_PREFIX_MARKERS.length);
+          const parsedM = JSON.parse(rawM);
+          if (parsedM && parsedM.markers && typeof parsedM.markers === 'object') {
+            const localMarkers = getAllDayMarkers();
+            const mergedM = { ...localMarkers, ...parsedM.markers };
+            localStorage.setItem(DAY_MARKERS_STORAGE_KEY, JSON.stringify(mergedM));
+            changed = true;
+          }
+        }
+      }
+    } catch (errM) {
+      console.warn('Advertencia descargando markers de la nube:', errM);
+    }
+
+    if (changed) {
+      renderCalendar();
+    }
+    return changed;
+  }
+
+  async function syncCalendarCloud(direction = 'pull', silent = false) {
+    if (isSyncing) return;
+    isSyncing = true;
+    updateSyncButtonUI(true);
+
+    try {
+      if (direction === 'push' || direction === 'both') {
+        await pushCalendarToCloud();
+      }
+      if (direction === 'pull' || direction === 'both') {
+        await pullCalendarFromCloud();
+      }
+      if (!silent) {
+        showCalendarToast('¡Sincronizado con la nube con éxito! ✓', 'success');
+      }
+    } catch (err) {
+      console.warn('Error en syncCalendarCloud:', err);
+      if (!silent) {
+        showCalendarToast('⚠️ No se pudo sincronizar con la nube', 'warning');
+      }
+    } finally {
+      isSyncing = false;
+      updateSyncButtonUI(false);
+    }
+  }
+
   // Gestión de marcas de color por día para planificación (Exclusivo Superadmin)
   function getAllDayMarkers() {
     try {
@@ -492,6 +701,7 @@
     try {
       localStorage.setItem(DAY_MARKERS_STORAGE_KEY, JSON.stringify(all));
     } catch (_) {}
+    syncCalendarCloud('push', true);
   }
 
   let activeContextMenuDate = null;
@@ -688,6 +898,9 @@
         console.error('Error crítico al escribir en localStorage:', e2);
       }
     }
+    try {
+      syncCalendarCloud('push', true);
+    } catch (_) {}
     return postData;
   }
 
@@ -703,6 +916,9 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(all.map(sanitizePostForLocalStorage)));
     } catch (_) {}
+    try {
+      syncCalendarCloud('push', true);
+    } catch (_) {}
   }
 
   // Generación e inyección del DOM de los modales si aún no existen
@@ -713,38 +929,34 @@
       <!-- MODAL 1: CALENDARIO DE CONTENIDO INSTAGRAM -->
       <div id="instagram-calendar-modal" class="calendar-modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="calendar-modal-window">
-          <!-- Cabecera -->
+          <!-- Cabecera estilo Google Calendar con acciones compactas -->
           <div class="calendar-header">
             <div class="calendar-header-title-wrap">
               <div class="calendar-ig-icon">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
                   <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
                   <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
                 </svg>
               </div>
               <div class="calendar-title-text">
-                <h3 id="cal-modal-local-name">Gestor de Contenido — Tencha Matchería</h3>
-                <p>Planificación de publicaciones, aprobación de copys y vista previa interactiva estilo Instagram</p>
+                <h3 id="cal-modal-local-name">Tencha Matchería</h3>
+                <p>Planificación de publicaciones & previsualización interactiva</p>
               </div>
             </div>
 
             <div class="calendar-header-actions">
-              <button type="button" id="btn-export-pdf" class="btn btn-secondary" style="display:none; gap:6px; background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18); color:#f1f5f9;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <line x1="12" y1="18" x2="12" y2="12"></line>
-                  <line x1="9" y1="15" x2="15" y2="15"></line>
-                </svg>
-                <span>Descargar PDF Grilla</span>
+              <button type="button" id="btn-sync-cloud" class="cal-act-btn btn-sync" title="Sincronizar publicaciones entre dispositivos (Web y Móvil)">
+                <span id="sync-icon">☁️</span>
+                <span class="btn-text">Sincronizar</span>
               </button>
-              <button type="button" id="btn-create-ig-post" class="btn btn-primary" style="display:none; gap:6px;">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <line x1="12" y1="5" x2="12" y2="19"></line>
-                  <line x1="5" y1="12" x2="19" y2="12"></line>
-                </svg>
-                <span>Programar Nuevo Post</span>
+              <button type="button" id="btn-export-pdf" class="cal-act-btn btn-pdf" style="display:none;" title="Descargar PDF Grilla">
+                <span>📄</span>
+                <span class="btn-text">PDF Grilla</span>
+              </button>
+              <button type="button" id="btn-create-ig-post" class="cal-act-btn btn-create-post" style="display:none;" title="Programar Nuevo Post">
+                <span class="btn-plus-icon">+</span>
+                <span class="btn-text">Nuevo Post</span>
               </button>
               <button type="button" class="calendar-close-btn" id="btn-close-calendar" aria-label="Cerrar calendario">✕</button>
             </div>
@@ -753,14 +965,13 @@
           <!-- Barra de navegación por mes y filtros de estado -->
           <div class="calendar-toolbar">
             <div class="calendar-nav-controls">
-              <button type="button" class="btn-cal-nav" id="cal-prev-month">❮ Mes Anterior</button>
+              <button type="button" class="btn-cal-nav" id="cal-prev-month">❮</button>
               <div class="calendar-current-month" id="cal-current-month-label">Noviembre 2026</div>
-              <button type="button" class="btn-cal-nav" id="cal-next-month">Siguiente Mes ❯</button>
-              <button type="button" class="btn-cal-nav" id="cal-today-btn" style="margin-left:6px;">Hoy</button>
+              <button type="button" class="btn-cal-nav" id="cal-next-month">❯</button>
+              <button type="button" class="btn-cal-nav btn-cal-today" id="cal-today-btn">Hoy</button>
             </div>
 
             <div class="calendar-filters-group">
-              <span style="font-size:0.75rem; color:#64748b; font-weight:700; text-transform:uppercase;">Filtrar:</span>
               <button type="button" class="cal-filter-pill active" data-filter="todos" id="filter-todos">Todos (0)</button>
               <button type="button" class="cal-filter-pill filter-pending" data-filter="pendiente" id="filter-pendiente">🟡 Por Aprobar (0)</button>
               <button type="button" class="cal-filter-pill filter-approved" data-filter="aprobado" id="filter-aprobado">🟢 Aprobados (0)</button>
@@ -775,13 +986,13 @@
           <!-- Grid del Calendario -->
           <div class="calendar-body">
             <div class="calendar-grid-weekdays">
-              <div class="calendar-weekday">Lunes</div>
-              <div class="calendar-weekday">Martes</div>
-              <div class="calendar-weekday">Miércoles</div>
-              <div class="calendar-weekday">Jueves</div>
-              <div class="calendar-weekday">Viernes</div>
-              <div class="calendar-weekday">Sábado</div>
-              <div class="calendar-weekday">Domingo</div>
+              <div class="calendar-weekday"><span class="wd-full">Lunes</span><span class="wd-short">L</span></div>
+              <div class="calendar-weekday"><span class="wd-full">Martes</span><span class="wd-short">M</span></div>
+              <div class="calendar-weekday"><span class="wd-full">Miércoles</span><span class="wd-short">M</span></div>
+              <div class="calendar-weekday"><span class="wd-full">Jueves</span><span class="wd-short">J</span></div>
+              <div class="calendar-weekday"><span class="wd-full">Viernes</span><span class="wd-short">V</span></div>
+              <div class="calendar-weekday"><span class="wd-full">Sábado</span><span class="wd-short">S</span></div>
+              <div class="calendar-weekday"><span class="wd-full">Domingo</span><span class="wd-short">D</span></div>
             </div>
             <div class="calendar-grid-days" id="calendar-days-container">
               <!-- Celdas de días renderizadas dinámicamente -->
@@ -1021,6 +1232,14 @@
     const btnCloseCal = document.getElementById('btn-close-calendar');
     if (btnCloseCal) {
       btnCloseCal.addEventListener('click', closeCalendar);
+    }
+
+    // Sincronización en la Nube Web <-> Teléfono
+    const btnSyncCloud = document.getElementById('btn-sync-cloud');
+    if (btnSyncCloud) {
+      btnSyncCloud.addEventListener('click', () => {
+        syncCalendarCloud('both', false);
+      });
     }
 
     // Navegación meses
@@ -1273,44 +1492,51 @@
 
       let postsHTML = '';
       if (dayPosts.length > 0) {
-        postsHTML = dayPosts.map(post => {
-          let typeIcon = '📷';
-          if (post.tipo === 'reel') typeIcon = '🎬';
-          if (post.tipo === 'carrusel') typeIcon = '📑';
+        // Formato Widget Google Calendar: widget de estado al tope y foto debajo
+        const primaryPost = dayPosts[0];
+        let statusText = 'Por aprobar';
+        let widgetClass = 'widget-status-pendiente';
+        let typeIcon = '📷';
+        if (primaryPost.tipo === 'reel') typeIcon = '🎬';
+        if (primaryPost.tipo === 'carrusel') typeIcon = '📑';
 
-          let statusText = 'Por aprobar';
-          let pillClass = `pill-${post.estado}`;
-          if (post.backgroundProcessing) {
-            statusText = 'Procesando...';
-            pillClass = 'pill-procesando';
-          } else if (post.estado === 'aprobado') {
-            statusText = 'Aprobado';
-          } else if (post.estado === 'publicado') {
-            statusText = 'Publicado';
-          } else if (post.estado === 'cambios') {
-            statusText = 'Cambios';
-          }
+        if (primaryPost.backgroundProcessing) {
+          statusText = 'Procesando...';
+          widgetClass = 'widget-status-procesando';
+        } else if (primaryPost.estado === 'aprobado') {
+          statusText = 'Aprobado';
+          widgetClass = 'widget-status-aprobado';
+        } else if (primaryPost.estado === 'publicado') {
+          statusText = 'Publicado';
+          widgetClass = 'widget-status-publicado';
+        } else if (primaryPost.estado === 'cambios') {
+          statusText = 'Cambios';
+          widgetClass = 'widget-status-cambios';
+        }
 
-          const hasNote = Boolean(post.notas && post.notas.trim());
-          const firstMedia = post.archivos && post.archivos[0] ? post.archivos[0] : null;
-          const thumbUrl = firstMedia ? (firstMedia.thumb || firstMedia.url) : '../assets/kori-mark.png';
+        const hasNote = Boolean(primaryPost.notas && primaryPost.notas.trim());
+        const firstMedia = primaryPost.archivos && primaryPost.archivos[0] ? primaryPost.archivos[0] : null;
+        const thumbUrl = firstMedia ? (firstMedia.thumb || firstMedia.url) : '../assets/kori-mark.png';
+        const hasMore = dayPosts.length > 1;
 
-          return `
-            <div class="cal-post-thumb-item status-post-${post.estado}" draggable="true" data-post-id="${post.id}" title="${escapeHtml(post.titulo)} • ${statusText}${hasNote ? ' • 🔴 Nota: ' + escapeHtml(post.notas) : ''}">
+        postsHTML = `
+          <div class="cal-post-widget-card status-post-${primaryPost.estado}" draggable="true" data-post-id="${primaryPost.id}" title="${escapeHtml(primaryPost.titulo)} • ${statusText}${hasNote ? ' • 🔴 Nota: ' + escapeHtml(primaryPost.notas) : ''}">
+            <div class="cal-status-widget ${widgetClass}">
+              <span class="widget-dot">●</span>
+              <span class="widget-text">${statusText}</span>
+              ${hasMore ? `<span class="widget-more-badge">+${dayPosts.length - 1}</span>` : ''}
+            </div>
+            <div class="cal-post-photo-wrap">
               <img class="cal-post-thumb-img" src="${thumbUrl}" alt="Thumbnail" onerror="this.src='../assets/kori-mark.png'">
               ${hasNote ? `
-                <div class="cal-post-note-balloon" title="Anotaciones de edición: ${escapeHtml(post.notas)}">
+                <div class="cal-post-note-balloon" title="Anotaciones de edición: ${escapeHtml(primaryPost.notas)}">
                   <span class="cal-post-note-dot"></span>
                   <span>Nota</span>
                 </div>
               ` : ''}
-              <div class="cal-post-status-pill ${pillClass}">
-                <span>${post.backgroundProcessing ? '⏳' : typeIcon}</span>
-                <span>${statusText}</span>
-              </div>
             </div>
-          `;
-        }).join('');
+          </div>
+        `;
       } else if (dayMarker === 'green') {
         postsHTML = `
           <div class="day-planned-empty-slot" data-date="${dateStr}" title="Día de post planificado: Haz clic para crear el contenido que falta">
@@ -1346,7 +1572,7 @@
 
       // Clic o tap en la celda del día (ideal para dispositivos táctiles/móviles)
       cell.addEventListener('click', (e) => {
-        if (e.target.closest('.day-add-btn') || e.target.closest('.cal-post-thumb-item')) return;
+        if (e.target.closest('.day-add-btn') || e.target.closest('.cal-post-widget-card') || e.target.closest('.cal-post-thumb-item')) return;
         if (dayPosts.length > 0) {
           openInstagramPreview(dayPosts[0].id);
         } else if (calendarState.userRole === 'superadmin' && dayMarker) {
@@ -1369,7 +1595,7 @@
     // Drag & Drop y Click para cada miniatura de post
     let isDragging = false;
 
-    daysContainer.querySelectorAll('.cal-post-thumb-item').forEach(item => {
+    daysContainer.querySelectorAll('.cal-post-widget-card, .cal-post-thumb-item').forEach(item => {
       item.addEventListener('dragstart', (e) => {
         isDragging = true;
         item.classList.add('is-dragging');
@@ -2027,6 +2253,9 @@
     }
 
     modal.classList.remove('hidden');
+    if (!window.history.state || window.history.state.kfcModal !== 'instagram-preview') {
+      window.history.pushState({ kfcModal: 'instagram-preview', postId: postId }, '', '#post-' + postId);
+    }
   }
 
   function setupCarouselControls(totalSlides) {
@@ -2081,7 +2310,7 @@
     document.documentElement.style.overflow = '';
   }
 
-  function closeInstagramPreview() {
+  function closeInstagramPreview(fromPopState = false) {
     const modal = document.getElementById('instagram-post-preview-modal');
     if (modal) {
       modal.classList.add('hidden');
@@ -2097,6 +2326,10 @@
     const calModal = document.getElementById('instagram-calendar-modal');
     if (!calModal || calModal.classList.contains('hidden')) {
       unlockBackgroundScroll();
+    }
+
+    if (!fromPopState && window.history.state && window.history.state.kfcModal === 'instagram-preview') {
+      window.history.back();
     }
   }
 
@@ -2298,15 +2531,22 @@
     }
 
     modal.classList.remove('hidden');
+    if (!window.history.state || window.history.state.kfcModal !== 'post-editor') {
+      window.history.pushState({ kfcModal: 'post-editor', postId: postId || null }, '', '#editor');
+    }
   }
 
-  function closePostEditor() {
+  function closePostEditor(fromPopState = false) {
     const modal = document.getElementById('instagram-post-editor-modal');
     if (modal) modal.classList.add('hidden');
 
     const calModal = document.getElementById('instagram-calendar-modal');
     if (!calModal || calModal.classList.contains('hidden')) {
       unlockBackgroundScroll();
+    }
+
+    if (!fromPopState && window.history.state && window.history.state.kfcModal === 'post-editor') {
+      window.history.back();
     }
   }
 
@@ -2798,11 +3038,49 @@
   }
 
   // ==============================================================================
+  // GESTIÓN DE NAVEGACIÓN Y HISTORIAL (GESTO ATRÁS EN MÓVIL)
+  // ==============================================================================
+  let popstateHandlerInstalled = false;
+  function installPopstateHandler() {
+    if (popstateHandlerInstalled) return;
+    popstateHandlerInstalled = true;
+
+    window.addEventListener('popstate', () => {
+      const previewModal = document.getElementById('instagram-post-preview-modal');
+      const isPreviewOpen = previewModal && !previewModal.classList.contains('hidden');
+
+      const editorModal = document.getElementById('instagram-post-editor-modal');
+      const isEditorOpen = editorModal && !editorModal.classList.contains('hidden');
+
+      const calModal = document.getElementById('instagram-calendar-modal');
+      const isCalOpen = calModal && !calModal.classList.contains('hidden');
+
+      if (isPreviewOpen) {
+        // Al deslizar o presionar Atrás desde el post, cerrar SOLO el visor de Instagram y mantener el calendario
+        closeInstagramPreview(true);
+        return;
+      }
+
+      if (isEditorOpen) {
+        // Al deslizar o presionar Atrás desde el editor, cerrar SOLO el editor y mantener el calendario
+        closePostEditor(true);
+        return;
+      }
+
+      if (isCalOpen) {
+        // Al presionar Atrás desde el propio calendario, cerrar el calendario
+        closeCalendar(true);
+      }
+    });
+  }
+
+  // ==============================================================================
   // API PÚBLICA DEL MÓDULO
   // ==============================================================================
 
   function openCalendar(options = {}) {
     ensureModalsDOM();
+    installPopstateHandler();
 
     let targetLocalId = options.localId;
     let targetLocalName = options.localName;
@@ -2852,6 +3130,12 @@
       modal.classList.remove('hidden');
       lockBackgroundScroll();
       renderCalendar();
+      if (!window.history.state || window.history.state.kfcModal !== 'calendar') {
+        window.history.pushState({ kfcModal: 'calendar' }, '', '#calendario');
+      }
+      try {
+        syncCalendarCloud('pull', true);
+      } catch (_) {}
     }
   }
 
@@ -3021,12 +3305,16 @@
     }, 250);
   }
 
-  function closeCalendar() {
+  function closeCalendar(fromPopState = false) {
     const modal = document.getElementById('instagram-calendar-modal');
     if (modal) modal.classList.add('hidden');
     unlockBackgroundScroll();
-    closeInstagramPreview();
-    closePostEditor();
+    closeInstagramPreview(true);
+    closePostEditor(true);
+
+    if (!fromPopState && window.history.state && window.history.state.kfcModal === 'calendar') {
+      window.history.back();
+    }
   }
 
   // Exportar al objeto global
