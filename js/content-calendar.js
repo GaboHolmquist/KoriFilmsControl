@@ -909,6 +909,7 @@
                   <div id="upload-progress-files-list" class="upload-progress-files-list"></div>
                 </div>
 
+                <div id="carousel-reorder-hint-box" style="display:none;"></div>
                 <div class="media-thumbnails-strip" id="editor-media-thumbnails"></div>
                 <div style="margin-top:6px;">
                   <input type="text" id="editor-media-urls-manual" class="form-input" placeholder="O pega URLs separadas por coma (ej. https://.../animacion.mp4)">
@@ -2325,26 +2326,107 @@
     if (e.target) e.target.value = '';
   }
 
+  let draggedThumbIndex = null;
+
   function renderMediaThumbnails() {
     const strip = document.getElementById('editor-media-thumbnails');
+    const hintBox = document.getElementById('carousel-reorder-hint-box');
     if (!strip) return;
 
     if (tempUploadedMedia.length === 0) {
       strip.innerHTML = '';
+      if (hintBox) hintBox.style.display = 'none';
       return;
     }
 
+    // Auto-activar formato carrusel si hay más de 1 archivo y estaba en post simple
+    if (tempUploadedMedia.length > 1) {
+      const activeBtn = document.querySelector('.format-choice-btn.active');
+      const carruselBtn = document.querySelector('.format-choice-btn[data-format="carrusel"]');
+      if (activeBtn && activeBtn.dataset.format === 'post' && carruselBtn) {
+        document.querySelectorAll('.format-choice-btn').forEach(b => b.classList.remove('active'));
+        carruselBtn.classList.add('active');
+      }
+      if (hintBox) {
+        hintBox.style.display = 'block';
+        hintBox.innerHTML = `
+          <div class="carousel-reorder-hint">
+            <span>⇄ <strong>Arrastra</strong> las miniaturas para cambiar el orden del carrusel</span>
+            <span class="carousel-count-badge">${tempUploadedMedia.length} archivos</span>
+          </div>
+        `;
+      }
+    } else {
+      if (hintBox) hintBox.style.display = 'none';
+    }
+
     strip.innerHTML = tempUploadedMedia.map((m, idx) => `
-      <div style="position:relative; display:inline-block; border-radius:8px; overflow:hidden;">
+      <div class="editor-draggable-thumb" draggable="true" data-media-index="${idx}" title="Arrastra para cambiar el orden (Posición ${idx + 1})">
+        <div class="thumb-order-badge">${idx + 1}</div>
         ${m.tipo === 'video' ? `
-          <img src="${m.thumb || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Video Thumbnail">
-          <span style="position:absolute; bottom:3px; right:4px; font-size:10px; background:rgba(0,0,0,0.8); padding:1px 5px; border-radius:4px; color:#fff; font-weight:700;">🎬 Video</span>
+          <img src="${m.thumb || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Video Thumbnail" onerror="this.src='../assets/kori-mark.png'">
+          <span class="thumb-video-badge">🎬 Video</span>
         ` : `
-          <img src="${m.thumb || m.url || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Thumb">
+          <img src="${m.thumb || m.url || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Thumb" onerror="this.src='../assets/kori-mark.png'">
         `}
-        <button type="button" onclick="window.ContentCalendar.removeMediaItem(${idx})" style="position:absolute; top:2px; right:2px; background:rgba(239,68,68,0.9); color:#fff; border:none; width:18px; height:18px; border-radius:50%; font-size:10px; cursor:pointer; display:flex; align-items:center; justify-content:center; z-index:2;">✕</button>
+        <div class="thumb-reorder-buttons">
+          ${idx > 0 ? `
+            <button type="button" class="btn-nudge-order btn-nudge-left" onclick="window.ContentCalendar.moveMediaItem(${idx}, ${idx - 1})" title="Mover hacia atrás">‹</button>
+          ` : ''}
+          ${idx < tempUploadedMedia.length - 1 ? `
+            <button type="button" class="btn-nudge-order btn-nudge-right" onclick="window.ContentCalendar.moveMediaItem(${idx}, ${idx + 1})" title="Mover hacia adelante">›</button>
+          ` : ''}
+        </div>
+        <button type="button" class="btn-remove-thumb" onclick="window.ContentCalendar.removeMediaItem(${idx})" title="Eliminar archivo">✕</button>
       </div>
     `).join('');
+
+    // Eventos nativos de Drag & Drop para reordenar archivos
+    const thumbEls = strip.querySelectorAll('.editor-draggable-thumb');
+    thumbEls.forEach(thumbEl => {
+      thumbEl.addEventListener('dragstart', (e) => {
+        draggedThumbIndex = parseInt(thumbEl.dataset.mediaIndex, 10);
+        thumbEl.classList.add('is-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(draggedThumbIndex));
+      });
+
+      thumbEl.addEventListener('dragend', () => {
+        thumbEl.classList.remove('is-dragging');
+        strip.querySelectorAll('.editor-draggable-thumb').forEach(el => el.classList.remove('drag-over'));
+        draggedThumbIndex = null;
+      });
+
+      thumbEl.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const targetIdx = parseInt(thumbEl.dataset.mediaIndex, 10);
+        if (draggedThumbIndex !== null && draggedThumbIndex !== targetIdx) {
+          thumbEl.classList.add('drag-over');
+        }
+      });
+
+      thumbEl.addEventListener('dragleave', () => {
+        thumbEl.classList.remove('drag-over');
+      });
+
+      thumbEl.addEventListener('drop', (e) => {
+        e.preventDefault();
+        thumbEl.classList.remove('drag-over');
+        const targetIdx = parseInt(thumbEl.dataset.mediaIndex, 10);
+        if (draggedThumbIndex !== null && targetIdx !== undefined && !isNaN(targetIdx) && draggedThumbIndex !== targetIdx) {
+          reorderMediaItems(draggedThumbIndex, targetIdx);
+        }
+      });
+    });
+  }
+
+  function reorderMediaItems(fromIndex, toIndex) {
+    if (fromIndex < 0 || fromIndex >= tempUploadedMedia.length || toIndex < 0 || toIndex >= tempUploadedMedia.length) return;
+    const [moved] = tempUploadedMedia.splice(fromIndex, 1);
+    tempUploadedMedia.splice(toIndex, 0, moved);
+    renderMediaThumbnails();
+    showCalendarToast(`✓ Archivo movido a la posición ${toIndex + 1} del carrusel`, 'info');
   }
 
   function handleSavePostForm(e) {
@@ -2716,6 +2798,7 @@
     approvePost,
     requestChanges,
     deletePostNote,
+    moveMediaItem: reorderMediaItems,
     removeMediaItem: (idx) => {
       tempUploadedMedia.splice(idx, 1);
       tempUploadedMedia = cleanInvalidMediaItems(tempUploadedMedia);
