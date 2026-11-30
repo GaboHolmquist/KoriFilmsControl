@@ -62,8 +62,19 @@
       const db = await getMediaDB();
       if (!db) return null;
 
-      // Un File ya es una instancia de Blob, no es necesario duplicarlo en memoria
-      const blobToStore = fileOrBlob;
+      let buffer = null;
+      let mimeType = metadata.tipo || (fileOrBlob && fileOrBlob.type ? fileOrBlob.type : 'video/mp4');
+
+      // Extraer ArrayBuffer para compatibilidad infalible con WebKit/Safari y Chrome (evita DataCloneError)
+      if (fileOrBlob instanceof Blob || fileOrBlob instanceof File) {
+        try {
+          buffer = await fileOrBlob.arrayBuffer();
+        } catch (e) {
+          console.warn('Advertencia convirtiendo archivo a ArrayBuffer:', e);
+        }
+      } else if (fileOrBlob instanceof ArrayBuffer) {
+        buffer = fileOrBlob;
+      }
 
       // Registrar de inmediato en la caché en memoria para disponibilidad inmediata
       if (fileOrBlob instanceof Blob && !mediaBlobUrlCache.has(id)) {
@@ -81,11 +92,13 @@
           const store = tx.objectStore(STORE_NAME);
           const record = {
             id,
-            blob: blobToStore,
-            tipo: metadata.tipo || (fileOrBlob.type && fileOrBlob.type.startsWith('video') ? 'video' : 'imagen'),
+            buffer: buffer || null,
+            blob: null, // Evitar guardar raw Blob para no romper la clonación estructurada en WebKit
+            mimeType: mimeType,
+            tipo: metadata.tipo || (mimeType.startsWith('video') ? 'video' : 'imagen'),
             poster: metadata.poster || '',
-            name: fileOrBlob.name || metadata.name || 'archivo',
-            size: fileOrBlob.size || 0,
+            name: (fileOrBlob && fileOrBlob.name) || metadata.name || 'archivo',
+            size: (fileOrBlob && fileOrBlob.size) || (buffer ? buffer.byteLength : 0),
             fecha: Date.now()
           };
           const req = store.put(record);
@@ -142,11 +155,19 @@
       return mediaBlobUrlCache.get(id);
     }
     const rec = await getMediaBlob(id);
-    if (rec && rec.blob) {
+    if (rec) {
       try {
-        const url = URL.createObjectURL(rec.blob);
-        mediaBlobUrlCache.set(id, url);
-        return url;
+        let blob = null;
+        if (rec.buffer) {
+          blob = new Blob([rec.buffer], { type: rec.mimeType || 'video/mp4' });
+        } else if (rec.blob) {
+          blob = rec.blob;
+        }
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          mediaBlobUrlCache.set(id, url);
+          return url;
+        }
       } catch (err) {
         console.warn('Error generando ObjectURL:', err);
       }
@@ -627,6 +648,14 @@
   }
 
   function savePost(postData) {
+    if (postData && postData.archivos && Array.isArray(postData.archivos)) {
+      postData.archivos.forEach(a => {
+        if (a.id && a.url && a.url.startsWith('blob:')) {
+          mediaBlobUrlCache.set(a.id, a.url);
+        }
+      });
+    }
+
     const all = getAllPosts();
     const idx = all.findIndex(p => p.id === postData.id);
     if (idx >= 0) {
@@ -1626,8 +1655,9 @@
 
     if (post.tipo === 'reel') {
       const vid = archivos[0];
-      const videoSrc = vid.url || '';
+      let videoSrc = vid.url || '';
       const posterSrc = vid.thumb || createVideoPosterFallback(vid.name || post.titulo);
+
       mediaBox.innerHTML = `
         <div class="ig-reel-overlay-badge">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
@@ -1635,7 +1665,19 @@
         </div>
         <div class="ig-reel-loading-spinner" id="ig-reel-spinner" style="display:none;"></div>
         <div class="ig-reel-play-overlay" id="ig-reel-play-icon">▶</div>
-        <video class="ig-media-video" id="ig-active-video" ${videoSrc ? `src="${videoSrc}"` : ''} poster="${posterSrc}" playsinline loop muted preload="auto"></video>
+        <div class="ig-reel-missing-source" id="ig-reel-no-source" style="display:none;">
+          <div class="reel-missing-card">
+            <div class="reel-missing-icon">🎬</div>
+            <div class="reel-missing-title">Video listo para reproducir</div>
+            <div class="reel-missing-text">Selecciona el archivo de video (.mp4 / .mov) para reproducir este reel con movimiento y audio en tu pantalla:</div>
+            <label class="btn-reel-upload-direct">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+              <span>Vincular Video Original</span>
+              <input type="file" id="input-direct-reel-video" accept="video/mp4,video/quicktime,video/webm,video/*" style="display:none;">
+            </label>
+          </div>
+        </div>
+        <video class="ig-media-video" id="ig-active-video" ${videoSrc ? `src="${videoSrc}"` : ''} poster="${posterSrc}" playsinline webkit-playsinline loop muted preload="auto"></video>
         <button type="button" class="ig-reel-sound-toggle" id="btn-toggle-sound" title="${calendarState.isReelMuted ? 'Activar Sonido' : 'Silenciar'}">
           <span id="sound-icon">${calendarState.isReelMuted ? '🔇' : '🔊'}</span>
         </button>
@@ -1646,27 +1688,39 @@
       const soundIcon = mediaBox.querySelector('#sound-icon');
       const playOverlay = mediaBox.querySelector('#ig-reel-play-icon');
       const spinner = mediaBox.querySelector('#ig-reel-spinner');
+      const missingNotice = mediaBox.querySelector('#ig-reel-no-source');
+      const directVideoInput = mediaBox.querySelector('#input-direct-reel-video');
 
       // Función para reproducir el video de forma robusta
       const startVideoPlayback = (sourceUrl) => {
         if (!videoEl || !sourceUrl) return;
+        if (missingNotice) missingNotice.style.display = 'none';
         if (videoEl.src !== sourceUrl) {
           videoEl.src = sourceUrl;
           videoEl.load();
         }
         videoEl.muted = calendarState.isReelMuted;
         if (spinner) spinner.style.display = 'block';
-        videoEl.play().then(() => {
-          if (spinner) spinner.style.display = 'none';
-          if (playOverlay) playOverlay.classList.remove('visible');
-        }).catch(() => {
-          if (spinner) spinner.style.display = 'none';
-          if (playOverlay) playOverlay.classList.add('visible');
-        });
+
+        const p = videoEl.play();
+        if (p !== undefined) {
+          p.then(() => {
+            if (spinner) spinner.style.display = 'none';
+            if (playOverlay) playOverlay.classList.remove('visible');
+          }).catch(() => {
+            if (spinner) spinner.style.display = 'none';
+            if (playOverlay) playOverlay.classList.add('visible');
+          });
+        }
       };
 
+      // Si ya hay videoSrc o está en caché en memoria, reproducir de inmediato
       if (videoSrc) {
         startVideoPlayback(videoSrc);
+      } else if (vid.id && mediaBlobUrlCache.has(vid.id)) {
+        const cachedUrl = mediaBlobUrlCache.get(vid.id);
+        vid.url = cachedUrl;
+        startVideoPlayback(cachedUrl);
       } else if (vid.id) {
         if (spinner) spinner.style.display = 'block';
         getMediaObjectUrl(vid.id).then(url => {
@@ -1675,7 +1729,40 @@
             startVideoPlayback(url);
           } else {
             if (spinner) spinner.style.display = 'none';
+            if (missingNotice) missingNotice.style.display = 'flex';
           }
+        }).catch(() => {
+          if (spinner) spinner.style.display = 'none';
+          if (missingNotice) missingNotice.style.display = 'flex';
+        });
+      } else {
+        // Post sin archivo previo cargado
+        if (missingNotice) missingNotice.style.display = 'flex';
+      }
+
+      // Manejar vinculación directa del archivo desde la previsualización
+      if (directVideoInput) {
+        directVideoInput.addEventListener('change', async (ev) => {
+          const file = ev.target.files && ev.target.files[0];
+          if (!file) return;
+          if (spinner) spinner.style.display = 'block';
+          if (missingNotice) missingNotice.style.display = 'none';
+
+          const newMediaId = vid.id || ('media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
+          const newObjectUrl = URL.createObjectURL(file);
+          mediaBlobUrlCache.set(newMediaId, newObjectUrl);
+
+          // Guardar en IndexedDB como ArrayBuffer para persistencia total
+          saveMediaBlob(newMediaId, file, { tipo: 'video', poster: posterSrc, name: file.name }).catch(() => {});
+
+          vid.id = newMediaId;
+          vid.url = newObjectUrl;
+          vid.hasBlob = true;
+          vid.name = file.name;
+
+          savePost(post);
+          startVideoPlayback(newObjectUrl);
+          showCalendarToast('✓ Video vinculado con éxito. Reproduciendo...', 'success');
         });
       }
 
@@ -1691,15 +1778,31 @@
         videoEl.addEventListener('waiting', () => {
           if (spinner) spinner.style.display = 'block';
         });
+        videoEl.addEventListener('error', () => {
+          if (spinner) spinner.style.display = 'none';
+          if (missingNotice) missingNotice.style.display = 'flex';
+        });
 
         // Click en la pantalla del video para pausar o reanudar
-        videoEl.addEventListener('click', () => {
+        const togglePlay = () => {
+          if (!videoEl || !videoEl.src) return;
           if (videoEl.paused) {
             videoEl.play().catch(() => {});
           } else {
             videoEl.pause();
           }
-        });
+        };
+
+        videoEl.addEventListener('click', togglePlay);
+
+        if (playOverlay) {
+          playOverlay.style.pointerEvents = 'auto';
+          playOverlay.style.cursor = 'pointer';
+          playOverlay.addEventListener('click', (e) => {
+            e.stopPropagation();
+            togglePlay();
+          });
+        }
       }
 
       // Conmutar sonido con soporte para audio real
@@ -1787,6 +1890,12 @@
           <button type="button" class="btn-edit-copy" id="btn-action-edit-all">
             ✏️ Editar Post Completo
           </button>
+          ${post.tipo === 'reel' ? `
+            <label class="btn-edit-copy" style="cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px; background:rgba(99,102,241,0.18); border-color:#6366f1; color:#c7d2fe;">
+              📹 Cambiar / Re-subir Video
+              <input type="file" id="btn-sidebar-replace-reel" accept="video/mp4,video/quicktime,video/webm,video/*" style="display:none;">
+            </label>
+          ` : ''}
           ${post.estado !== 'publicado' ? `
             <button type="button" class="btn-edit-copy" id="btn-action-publish" style="background:rgba(59,130,246,0.18); border-color:#3b82f6; color:#93c5fd;">
               🚀 Marcar como Publicado
@@ -1836,6 +1945,28 @@
       if (btnEditAll) {
         btnEditAll.addEventListener('click', () => {
           openPostEditor(postId, null, false); // Modo completo
+        });
+      }
+
+      const btnSidebarReplaceReel = document.getElementById('btn-sidebar-replace-reel');
+      if (btnSidebarReplaceReel) {
+        btnSidebarReplaceReel.addEventListener('change', async (ev) => {
+          const file = ev.target.files && ev.target.files[0];
+          if (!file) return;
+          const vid = (post.archivos && post.archivos[0]) || {};
+          const newMediaId = vid.id || ('media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7));
+          const newObjectUrl = URL.createObjectURL(file);
+          mediaBlobUrlCache.set(newMediaId, newObjectUrl);
+          await saveMediaBlob(newMediaId, file, { tipo: 'video', name: file.name });
+          vid.id = newMediaId;
+          vid.url = newObjectUrl;
+          vid.hasBlob = true;
+          vid.name = file.name;
+          post.archivos = [vid];
+          savePost(post);
+          renderCalendar();
+          openInstagramPreview(postId);
+          showCalendarToast('✓ Video vinculado con éxito. Reproduciendo...', 'success');
         });
       }
 
@@ -2100,6 +2231,18 @@
         // Archivos
         if (post.archivos && Array.isArray(post.archivos)) {
           tempUploadedMedia = cleanInvalidMediaItems(post.archivos);
+          // Restaurar URLs de video en memoria desde mediaBlobUrlCache o IndexedDB
+          tempUploadedMedia.forEach(m => {
+            if (m.tipo === 'video' && m.id && !m.url) {
+              if (mediaBlobUrlCache.has(m.id)) {
+                m.url = mediaBlobUrlCache.get(m.id);
+              } else {
+                getMediaObjectUrl(m.id).then(u => {
+                  if (u) m.url = u;
+                });
+              }
+            }
+          });
           renderMediaThumbnails();
           if (urlsInput) {
             // SOLO URLs externas HTTP/HTTPS reales, NUNCA poner cadenas Base64 en el input de texto
@@ -2274,6 +2417,8 @@
     const isVideo = file.type && file.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
     const mediaId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
     const objectUrl = URL.createObjectURL(file);
+    // Registrar inmediatamente en la caché en memoria para disponibilidad en 0ms
+    mediaBlobUrlCache.set(mediaId, objectUrl);
 
     if (isVideo) {
       if (onProgress) onProgress('Generando miniatura...');
