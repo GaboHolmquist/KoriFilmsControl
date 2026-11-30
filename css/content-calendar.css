@@ -939,6 +939,72 @@
   justify-content: center;
   cursor: pointer;
   z-index: 5;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.ig-reel-sound-toggle:hover {
+  transform: scale(1.1);
+  background: rgba(0, 0, 0, 0.85);
+}
+
+/* Botón overlay central de Play/Pausa estilo Instagram */
+.ig-reel-play-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 22px;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+}
+
+.ig-reel-play-overlay.visible {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.ig-reel-play-overlay.pulse {
+  animation: playPulse 0.4s ease-out;
+}
+
+@keyframes playPulse {
+  0% { transform: translate(-50%, -50%) scale(0.8); opacity: 0; }
+  50% { transform: translate(-50%, -50%) scale(1.1); opacity: 1; }
+  100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+}
+
+/* Indicador de carga/buffering para videos */
+.ig-reel-loading-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #6366f1;
+  border-radius: 50%;
+  animation: reelSpin 0.8s linear infinite;
+  z-index: 6;
+  pointer-events: none;
+}
+
+@keyframes reelSpin {
+  to { transform: translate(-50%, -50%) rotate(360deg); }
 }
 
 /* Controles de Carrusel */

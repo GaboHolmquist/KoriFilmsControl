@@ -54,18 +54,28 @@
     });
   }
 
+  // Caché en memoria de URLs de objetos (Object URLs) para reproducción instantánea sin congelamiento
+  const mediaBlobUrlCache = new Map();
+
   async function saveMediaBlob(id, fileOrBlob, metadata = {}) {
     try {
       const db = await getMediaDB();
       if (!db) return null;
 
-      let blobToStore = fileOrBlob;
-      if (fileOrBlob instanceof File) {
-        blobToStore = new Blob([fileOrBlob], { type: fileOrBlob.type || 'video/mp4' });
+      // Un File ya es una instancia de Blob, no es necesario duplicarlo en memoria
+      const blobToStore = fileOrBlob;
+
+      // Registrar de inmediato en la caché en memoria para disponibilidad inmediata
+      if (fileOrBlob instanceof Blob && !mediaBlobUrlCache.has(id)) {
+        try {
+          const quickUrl = URL.createObjectURL(fileOrBlob);
+          mediaBlobUrlCache.set(id, quickUrl);
+        } catch (_) {}
       }
 
       return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), 2000);
+        // Tiempo holgado de 30s para videos pesados de alta definición
+        const timer = setTimeout(() => resolve(null), 30000);
         try {
           const tx = db.transaction([STORE_NAME], 'readwrite');
           const store = tx.objectStore(STORE_NAME);
@@ -102,7 +112,7 @@
       const db = await getMediaDB();
       if (!db) return null;
       return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), 1500);
+        const timer = setTimeout(() => resolve(null), 30000);
         try {
           const tx = db.transaction([STORE_NAME], 'readonly');
           const store = tx.objectStore(STORE_NAME);
@@ -125,8 +135,31 @@
     }
   }
 
+  // Obtener URL de reproducción de video garantizada (desde caché en memoria o IndexedDB)
+  async function getMediaObjectUrl(id) {
+    if (!id) return null;
+    if (mediaBlobUrlCache.has(id)) {
+      return mediaBlobUrlCache.get(id);
+    }
+    const rec = await getMediaBlob(id);
+    if (rec && rec.blob) {
+      try {
+        const url = URL.createObjectURL(rec.blob);
+        mediaBlobUrlCache.set(id, url);
+        return url;
+      } catch (err) {
+        console.warn('Error generando ObjectURL:', err);
+      }
+    }
+    return null;
+  }
+
   async function deleteMediaBlob(id) {
     try {
+      if (mediaBlobUrlCache.has(id)) {
+        try { URL.revokeObjectURL(mediaBlobUrlCache.get(id)); } catch (_) {}
+        mediaBlobUrlCache.delete(id);
+      }
       const db = await getMediaDB();
       if (!db) return;
       const tx = db.transaction([STORE_NAME], 'readwrite');
@@ -555,14 +588,12 @@
       const titleInput = document.getElementById('editor-post-title');
       const dateInput = document.getElementById('editor-post-date');
       const copyInput = document.getElementById('editor-post-copy');
-      const hashtagsInput = document.getElementById('editor-post-hashtags');
       const activeFormatBtn = document.querySelector('.format-choice-btn.active');
 
       const draft = {
         titulo: titleInput ? titleInput.value : '',
         fecha: dateInput ? dateInput.value : '',
         copy: copyInput ? copyInput.value : '',
-        hashtags: hashtagsInput ? hashtagsInput.value : '',
         tipo: activeFormatBtn ? activeFormatBtn.dataset.format : 'post',
         updatedAt: Date.now()
       };
@@ -790,11 +821,10 @@
               <span id="ig-preview-likes">452</span> Me gusta
             </div>
 
-            <!-- Copy y Hashtags -->
+            <!-- Copy del Post -->
             <div class="ig-caption-box">
               <span class="ig-caption-handle" id="ig-preview-caption-handle">tencha.matcheria</span>
               <span class="ig-caption-body" id="ig-preview-caption-text">Texto del post...</span>
-              <div class="ig-caption-hashtags" id="ig-preview-hashtags">#Matcha #Santiago</div>
             </div>
           </div>
 
@@ -827,7 +857,6 @@
             <div class="ig-section-box" id="sidebar-copy-container">
               <span class="ig-section-label">Copy del Post</span>
               <div id="sidebar-copy-text" class="sidebar-copy-scrollable" style="font-size:0.85rem; color:#f1f5f9; line-height:1.5; white-space:pre-wrap; max-height:180px; overflow-y:auto; padding-right:4px;"></div>
-              <div id="sidebar-copy-hashtags" style="font-size:0.8rem; color:#3897f0; margin-top:8px; line-height:1.4; word-break:break-word;"></div>
             </div>
 
             <!-- Botones de Acción según Rol -->
@@ -919,13 +948,7 @@
               <!-- Copy / Texto de la Publicación -->
               <div class="form-group">
                 <label for="editor-post-copy" class="form-label">Texto / Copy del Post (Caption)</label>
-                <textarea id="editor-post-copy" class="form-input" rows="6" placeholder="Escribe el copy de la publicación aquí..." required style="resize:vertical;"></textarea>
-              </div>
-
-              <!-- Hashtags -->
-              <div class="form-group">
-                <label for="editor-post-hashtags" class="form-label">Hashtags</label>
-                <input type="text" id="editor-post-hashtags" class="form-input" placeholder="#TenchaMatcheria #SantiagoCafes #MatchaLover">
+                <textarea id="editor-post-copy" class="form-input" rows="6" placeholder="Escribe el copy de la publicación y hashtags aquí..." required style="resize:vertical;"></textarea>
               </div>
 
               <!-- Notas para Edición / Anotaciones -->
@@ -1051,7 +1074,7 @@
     });
 
     // Auto-guardado de borrador al escribir
-    ['editor-post-title', 'editor-post-date', 'editor-post-copy', 'editor-post-hashtags'].forEach(id => {
+    ['editor-post-title', 'editor-post-date', 'editor-post-copy'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.addEventListener('input', saveEditorDraft);
     });
@@ -1449,9 +1472,13 @@
       }
     }
 
-    // Caption y Hashtags en el teléfono
-    if (captionTextEl) captionTextEl.textContent = post.copy || '';
-    if (hashtagsEl) hashtagsEl.textContent = post.hashtags || '';
+    // Caption unificado (el copy contiene el texto y los hashtags)
+    let fullCopy = post.copy || '';
+    if (post.hashtags && !fullCopy.includes(post.hashtags.trim())) {
+      fullCopy = fullCopy ? `${fullCopy}\n\n${post.hashtags.trim()}` : post.hashtags.trim();
+    }
+
+    if (captionTextEl) captionTextEl.textContent = fullCopy;
     if (likesEl) likesEl.textContent = post.likesSimulados || '420';
 
     // Formato
@@ -1463,8 +1490,7 @@
     if (sideStatus) sideStatus.textContent = statusPillEl ? statusPillEl.textContent : post.estado;
     if (sideDate) sideDate.textContent = post.fecha || '';
     if (sideFormat) sideFormat.textContent = formatLabel;
-    if (sideCopy) sideCopy.textContent = post.copy || 'Sin texto asignado.';
-    if (sideHashtags) sideHashtags.textContent = post.hashtags || '';
+    if (sideCopy) sideCopy.textContent = fullCopy || 'Sin texto asignado.';
 
     // Renderizado de Notas para Edición / Anotaciones del Cliente
     const notesContainer = document.getElementById('sidebar-notes-container');
@@ -1607,40 +1633,87 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
           <span>Reel</span>
         </div>
-        <video class="ig-media-video" id="ig-active-video" ${videoSrc ? `src="${videoSrc}"` : ''} poster="${posterSrc}" playsinline loop autoplay muted></video>
-        <button type="button" class="ig-reel-sound-toggle" id="btn-toggle-sound" title="Activar/Silenciar Audio">
-          <span id="sound-icon">🔇</span>
+        <div class="ig-reel-loading-spinner" id="ig-reel-spinner" style="display:none;"></div>
+        <div class="ig-reel-play-overlay" id="ig-reel-play-icon">▶</div>
+        <video class="ig-media-video" id="ig-active-video" ${videoSrc ? `src="${videoSrc}"` : ''} poster="${posterSrc}" playsinline loop muted preload="auto"></video>
+        <button type="button" class="ig-reel-sound-toggle" id="btn-toggle-sound" title="${calendarState.isReelMuted ? 'Activar Sonido' : 'Silenciar'}">
+          <span id="sound-icon">${calendarState.isReelMuted ? '🔇' : '🔊'}</span>
         </button>
       `;
 
       const videoEl = mediaBox.querySelector('#ig-active-video');
       const soundBtn = mediaBox.querySelector('#btn-toggle-sound');
       const soundIcon = mediaBox.querySelector('#sound-icon');
+      const playOverlay = mediaBox.querySelector('#ig-reel-play-icon');
+      const spinner = mediaBox.querySelector('#ig-reel-spinner');
 
-      if (!videoSrc && vid.id) {
-        getMediaBlob(vid.id).then(rec => {
-          if (rec && rec.blob && videoEl) {
-            const blobUrl = URL.createObjectURL(rec.blob);
-            vid.url = blobUrl;
-            videoEl.src = blobUrl;
-            videoEl.play().catch(() => {});
+      // Función para reproducir el video de forma robusta
+      const startVideoPlayback = (sourceUrl) => {
+        if (!videoEl || !sourceUrl) return;
+        if (videoEl.src !== sourceUrl) {
+          videoEl.src = sourceUrl;
+          videoEl.load();
+        }
+        videoEl.muted = calendarState.isReelMuted;
+        if (spinner) spinner.style.display = 'block';
+        videoEl.play().then(() => {
+          if (spinner) spinner.style.display = 'none';
+          if (playOverlay) playOverlay.classList.remove('visible');
+        }).catch(() => {
+          if (spinner) spinner.style.display = 'none';
+          if (playOverlay) playOverlay.classList.add('visible');
+        });
+      };
+
+      if (videoSrc) {
+        startVideoPlayback(videoSrc);
+      } else if (vid.id) {
+        if (spinner) spinner.style.display = 'block';
+        getMediaObjectUrl(vid.id).then(url => {
+          if (url) {
+            vid.url = url;
+            startVideoPlayback(url);
+          } else {
+            if (spinner) spinner.style.display = 'none';
           }
         });
       }
 
+      // Eventos del reproductor
+      if (videoEl) {
+        videoEl.addEventListener('playing', () => {
+          if (spinner) spinner.style.display = 'none';
+          if (playOverlay) playOverlay.classList.remove('visible');
+        });
+        videoEl.addEventListener('pause', () => {
+          if (playOverlay) playOverlay.classList.add('visible');
+        });
+        videoEl.addEventListener('waiting', () => {
+          if (spinner) spinner.style.display = 'block';
+        });
+
+        // Click en la pantalla del video para pausar o reanudar
+        videoEl.addEventListener('click', () => {
+          if (videoEl.paused) {
+            videoEl.play().catch(() => {});
+          } else {
+            videoEl.pause();
+          }
+        });
+      }
+
+      // Conmutar sonido con soporte para audio real
       if (soundBtn && videoEl) {
         soundBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           calendarState.isReelMuted = !calendarState.isReelMuted;
           videoEl.muted = calendarState.isReelMuted;
           soundIcon.textContent = calendarState.isReelMuted ? '🔇' : '🔊';
-        });
-      }
-
-      if (videoEl) {
-        videoEl.addEventListener('click', () => {
-          if (videoEl.paused) videoEl.play();
-          else videoEl.pause();
+          soundBtn.title = calendarState.isReelMuted ? 'Activar Sonido' : 'Silenciar';
+          if (!calendarState.isReelMuted) {
+            videoEl.volume = 1.0;
+            if (videoEl.paused) videoEl.play().catch(() => {});
+          }
         });
       }
 
@@ -1648,7 +1721,7 @@
       const slidesHTML = archivos.map((item, idx) => `
         <div class="ig-carousel-slide" data-slide-idx="${idx}">
           ${item.tipo === 'video' ? `
-            <video ${item.url ? `src="${item.url}"` : ''} poster="${item.thumb || ''}" playsinline loop autoplay muted data-media-id="${item.id || ''}"></video>
+            <video ${item.url ? `src="${item.url}"` : ''} poster="${item.thumb || ''}" playsinline loop muted preload="auto" data-media-id="${item.id || ''}"></video>
           ` : `
             <img src="${item.url || item.thumb || '../assets/kori-mark.png'}" alt="Slide">
           `}
@@ -1669,14 +1742,23 @@
         ` : ''}
       `;
 
-      // Cargar blobs de IndexedDB para videos del carrusel si no tienen url activa
+      // Cargar videos de carrusel desde memoria o IndexedDB
       mediaBox.querySelectorAll('video[data-media-id]').forEach(v => {
-        if (!v.src && v.dataset.mediaId) {
-          getMediaBlob(v.dataset.mediaId).then(rec => {
-            if (rec && rec.blob) {
-              v.src = URL.createObjectURL(rec.blob);
-              v.play().catch(() => {});
-            }
+        const mediaId = v.dataset.mediaId;
+        const currentSrc = v.src || v.getAttribute('src');
+        const loadAndPlayCarouselVid = (url) => {
+          if (!v || !url) return;
+          v.src = url;
+          v.load();
+          v.muted = true;
+          v.play().catch(() => {});
+        };
+
+        if (currentSrc && !currentSrc.startsWith('blob:')) {
+          loadAndPlayCarouselVid(currentSrc);
+        } else if (mediaId) {
+          getMediaObjectUrl(mediaId).then(url => {
+            if (url) loadAndPlayCarouselVid(url);
           });
         }
       });
@@ -1860,13 +1942,15 @@
 
   function closeInstagramPreview() {
     const modal = document.getElementById('instagram-post-preview-modal');
-    if (modal) modal.classList.add('hidden');
-
-    const videoEl = document.getElementById('ig-active-video');
-    if (videoEl) {
-      videoEl.pause();
-      videoEl.removeAttribute('src');
-      videoEl.load();
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.querySelectorAll('video').forEach(v => {
+        try {
+          v.pause();
+          v.removeAttribute('src');
+          v.load();
+        } catch (_) {}
+      });
     }
 
     const calModal = document.getElementById('instagram-calendar-modal');
@@ -1948,7 +2032,6 @@
     const titleInput = document.getElementById('editor-post-title');
     const dateInput = document.getElementById('editor-post-date');
     const copyInput = document.getElementById('editor-post-copy');
-    const hashtagsInput = document.getElementById('editor-post-hashtags');
     const statusSelect = document.getElementById('editor-post-status-select');
     const urlsInput = document.getElementById('editor-media-urls-manual');
     const modalTitle = document.getElementById('editor-modal-title');
@@ -1989,8 +2072,13 @@
         if (idInput) idInput.value = post.id;
         if (titleInput) titleInput.value = post.titulo || '';
         if (dateInput) dateInput.value = post.fecha || '';
-        if (copyInput) copyInput.value = post.copy || '';
-        if (hashtagsInput) hashtagsInput.value = post.hashtags || '';
+        if (copyInput) {
+          let copyVal = post.copy || '';
+          if (post.hashtags && !copyVal.includes(post.hashtags.trim())) {
+            copyVal = copyVal ? `${copyVal}\n\n${post.hashtags.trim()}` : post.hashtags.trim();
+          }
+          copyInput.value = copyVal;
+        }
         if (statusSelect) statusSelect.value = post.estado || 'pendiente';
         if (notasInput) notasInput.value = post.notas || '';
 
@@ -2034,7 +2122,6 @@
       if (titleInput) titleInput.value = (draft && draft.titulo) || '';
       if (dateInput) dateInput.value = (draft && draft.fecha) || prefillDate || new Date().toISOString().split('T')[0];
       if (copyInput) copyInput.value = (draft && draft.copy) || '';
-      if (hashtagsInput) hashtagsInput.value = (draft && draft.hashtags) || `#${calendarState.currentLocalHandle.replace(/\./g, '')} #SantiagoCafes #GastronomiaChile`;
       if (statusSelect) statusSelect.value = 'pendiente';
       if (urlsInput) urlsInput.value = '';
       if (notasInput) notasInput.value = '';
@@ -2436,7 +2523,6 @@
     const titleInput = document.getElementById('editor-post-title');
     const dateInput = document.getElementById('editor-post-date');
     const copyInput = document.getElementById('editor-post-copy');
-    const hashtagsInput = document.getElementById('editor-post-hashtags');
     const statusSelect = document.getElementById('editor-post-status-select');
     const urlsInput = document.getElementById('editor-media-urls-manual');
     const notasInput = document.getElementById('editor-post-notas');
@@ -2486,7 +2572,7 @@
       fecha: dateInput ? dateInput.value : '',
       hora: '18:30',
       copy: copyInput ? copyInput.value.trim() : '',
-      hashtags: hashtagsInput ? hashtagsInput.value.trim() : '',
+      hashtags: '',
       notas: (notasInput ? notasInput.value.trim() : (existingPost ? existingPost.notas : '')) || '',
       estado: statusSelect ? statusSelect.value : 'pendiente',
       archivos: [...tempUploadedMedia],
@@ -2679,7 +2765,7 @@
           <td style="padding: 12px; font-size: 12px; color: #1e293b; line-height: 1.45;">
             <div style="font-weight: 700; margin-bottom: 4px; color: #0f172a;">${p.titulo || 'Publicación'}</div>
             <div style="white-space: pre-wrap; color: #475569; font-size: 11.5px; max-height: 120px; overflow: hidden;">${p.copy || ''}</div>
-            <div style="color: #0284c7; font-size: 11px; margin-top: 4px; font-weight: 500;">${p.hashtags || ''}</div>
+            ${p.hashtags && !(p.copy || '').includes(p.hashtags.trim()) ? `<div style="color: #0284c7; font-size: 11px; margin-top: 4px; font-weight: 500;">${p.hashtags}</div>` : ''}
           </td>
           <td style="padding: 12px; text-align: center; white-space: nowrap;">
             ${statusBadge}
