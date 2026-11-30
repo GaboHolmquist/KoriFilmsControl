@@ -7,6 +7,89 @@
   'use strict';
 
   const STORAGE_KEY = 'kfc_instagram_content';
+  const DB_NAME = 'kfc_content_calendar_db';
+  const DB_VERSION = 1;
+  const STORE_NAME = 'media_blobs';
+
+  let isUploadingMedia = false;
+  let activeUploadFilesState = [];
+
+  // IndexedDB para almacenamiento de alta capacidad de videos y archivos multimedia pesados
+  function openMediaDB() {
+    return new Promise((resolve) => {
+      if (!window.indexedDB) {
+        resolve(null);
+        return;
+      }
+      try {
+        const req = window.indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = (e) => resolve(e.target.result);
+        req.onerror = (e) => {
+          console.warn('IndexedDB no accesible:', e);
+          resolve(null);
+        };
+      } catch (err) {
+        console.warn('Error inicializando IndexedDB:', err);
+        resolve(null);
+      }
+    });
+  }
+
+  async function saveMediaBlob(id, fileOrBlob, metadata = {}) {
+    const db = await openMediaDB();
+    if (!db) return null;
+    return new Promise((resolve, reject) => {
+      try {
+        const tx = db.transaction([STORE_NAME], 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const record = {
+          id,
+          blob: fileOrBlob,
+          tipo: metadata.tipo || (fileOrBlob.type && fileOrBlob.type.startsWith('video') ? 'video' : 'imagen'),
+          poster: metadata.poster || '',
+          name: fileOrBlob.name || metadata.name || 'archivo',
+          size: fileOrBlob.size || 0,
+          fecha: Date.now()
+        };
+        const req = store.put(record);
+        req.onsuccess = () => resolve(record);
+        req.onerror = () => reject(req.error);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  async function getMediaBlob(id) {
+    const db = await openMediaDB();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction([STORE_NAME], 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (err) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function deleteMediaBlob(id) {
+    const db = await openMediaDB();
+    if (!db) return;
+    try {
+      const tx = db.transaction([STORE_NAME], 'readwrite');
+      tx.objectStore(STORE_NAME).delete(id);
+    } catch (_) {}
+  }
 
   // Estado interno del Calendario
   const calendarState = {
@@ -187,6 +270,23 @@
     return all.filter(p => p.localId === localId);
   }
 
+  function sanitizePostForLocalStorage(post) {
+    if (!post) return post;
+    const cleanPost = { ...post };
+    if (cleanPost.archivos && Array.isArray(cleanPost.archivos)) {
+      cleanPost.archivos = cleanPost.archivos.map(item => {
+        const copy = { ...item };
+        // Si url es un data:video gigantesco o blob: temporal revocado, omitirlo de localStorage
+        if (copy.url && (copy.url.startsWith('data:video') || copy.url.startsWith('blob:'))) {
+          copy.url = '';
+        }
+        delete copy.blob;
+        return copy;
+      });
+    }
+    return cleanPost;
+  }
+
   function savePost(postData) {
     const all = getAllPosts();
     const idx = all.findIndex(p => p.id === postData.id);
@@ -195,14 +295,46 @@
     } else {
       all.unshift(postData);
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+
+    try {
+      const sanitized = all.map(sanitizePostForLocalStorage);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+    } catch (err) {
+      console.warn('Advertencia de cuota de almacenamiento, aplicando compresión segura:', err);
+      try {
+        const minimalList = all.map(p => {
+          const cp = sanitizePostForLocalStorage(p);
+          if (cp.archivos) {
+            cp.archivos = cp.archivos.map(a => ({
+              id: a.id,
+              tipo: a.tipo,
+              thumb: a.thumb || '',
+              name: a.name || '',
+              hasBlob: a.hasBlob || false
+            }));
+          }
+          return cp;
+        });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(minimalList));
+      } catch (e2) {
+        console.error('Error crítico al escribir en localStorage:', e2);
+      }
+    }
     return postData;
   }
 
   function deletePost(postId) {
     let all = getAllPosts();
+    const postToDelete = all.find(p => p.id === postId);
+    if (postToDelete && postToDelete.archivos) {
+      postToDelete.archivos.forEach(a => {
+        if (a.id) deleteMediaBlob(a.id);
+      });
+    }
     all = all.filter(p => p.id !== postId);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(all.map(sanitizePostForLocalStorage)));
+    } catch (_) {}
   }
 
   // Generación e inyección del DOM de los modales si aún no existen
@@ -441,11 +573,27 @@
                 <div class="media-upload-preview-box" id="media-upload-dropzone">
                   <span style="font-size:1.4rem;">📁</span>
                   <div style="font-size:0.83rem; color:#cbd5e1; text-align:center;">
-                    <strong>Haz clic para seleccionar fotos o videos</strong>
-                    <div style="font-size:0.75rem; color:#64748b; margin-top:2px;">Formatos soportados: MP4, WebP, JPG, PNG</div>
+                    <strong>Haz clic o arrastra fotos o videos aquí</strong>
+                    <div style="font-size:0.75rem; color:#64748b; margin-top:2px;">Formatos soportados: MP4, MOV, WebP, JPG, PNG</div>
                   </div>
                   <input type="file" id="editor-media-file-input" accept="image/*,video/*" multiple style="display:none;">
                 </div>
+
+                <!-- Progreso de Carga y Optimización en Tiempo Real -->
+                <div id="media-upload-progress-container" class="media-upload-progress-container hidden">
+                  <div class="upload-progress-header">
+                    <span class="upload-progress-title">
+                      <span class="upload-progress-spinner">⚙️</span>
+                      <span id="upload-progress-label">Procesando archivos...</span>
+                    </span>
+                    <span class="upload-progress-percentage" id="upload-progress-percentage">0%</span>
+                  </div>
+                  <div class="upload-progress-bar-bg">
+                    <div id="upload-progress-bar-fill" class="upload-progress-bar-fill" style="width: 0%;"></div>
+                  </div>
+                  <div id="upload-progress-files-list" class="upload-progress-files-list"></div>
+                </div>
+
                 <div class="media-thumbnails-strip" id="editor-media-thumbnails"></div>
                 <div style="margin-top:6px;">
                   <input type="text" id="editor-media-urls-manual" class="form-input" placeholder="O pega URLs separadas por coma (ej. https://.../animacion.mp4)">
@@ -582,6 +730,25 @@
     if (dropzone && fileInput) {
       dropzone.addEventListener('click', () => fileInput.click());
       fileInput.addEventListener('change', handleMediaUpload);
+
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.style.borderColor = '#818cf8';
+        dropzone.style.background = 'rgba(99, 102, 241, 0.1)';
+      });
+      dropzone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        dropzone.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+        dropzone.style.background = '#0a0d14';
+      });
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+        dropzone.style.background = '#0a0d14';
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          handleMediaUpload({ target: { files: e.dataTransfer.files, value: '' } });
+        }
+      });
     }
 
     // Cerrar editor
@@ -700,7 +867,11 @@
           if (post.tipo === 'carrusel') typeIcon = '📑';
 
           let statusText = 'Por aprobar';
-          if (post.estado === 'aprobado') {
+          let pillClass = `pill-${post.estado}`;
+          if (post.backgroundProcessing) {
+            statusText = 'Procesando...';
+            pillClass = 'pill-procesando';
+          } else if (post.estado === 'aprobado') {
             statusText = 'Aprobado';
           } else if (post.estado === 'publicado') {
             statusText = 'Publicado';
@@ -714,8 +885,8 @@
           return `
             <div class="cal-post-thumb-item status-post-${post.estado}" draggable="true" data-post-id="${post.id}" title="${post.titulo} • ${statusText}">
               <img class="cal-post-thumb-img" src="${thumbUrl}" alt="Thumbnail" onerror="this.src='../assets/kori-mark.png'">
-              <div class="cal-post-status-pill pill-${post.estado}">
-                <span>${typeIcon}</span>
+              <div class="cal-post-status-pill ${pillClass}">
+                <span>${post.backgroundProcessing ? '⏳' : typeIcon}</span>
                 <span>${statusText}</span>
               </div>
             </div>
@@ -895,12 +1066,14 @@
 
     if (post.tipo === 'reel') {
       const vid = archivos[0];
+      const videoSrc = vid.url || '';
+      const posterSrc = vid.thumb || '';
       mediaBox.innerHTML = `
         <div class="ig-reel-overlay-badge">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
           <span>Reel</span>
         </div>
-        <video class="ig-media-video" id="ig-active-video" src="${vid.url}" playsinline loop autoplay muted></video>
+        <video class="ig-media-video" id="ig-active-video" ${videoSrc ? `src="${videoSrc}"` : ''} poster="${posterSrc}" playsinline loop autoplay muted></video>
         <button type="button" class="ig-reel-sound-toggle" id="btn-toggle-sound" title="Activar/Silenciar Audio">
           <span id="sound-icon">🔇</span>
         </button>
@@ -909,6 +1082,17 @@
       const videoEl = mediaBox.querySelector('#ig-active-video');
       const soundBtn = mediaBox.querySelector('#btn-toggle-sound');
       const soundIcon = mediaBox.querySelector('#sound-icon');
+
+      if (!videoSrc && vid.id) {
+        getMediaBlob(vid.id).then(rec => {
+          if (rec && rec.blob && videoEl) {
+            const blobUrl = URL.createObjectURL(rec.blob);
+            vid.url = blobUrl;
+            videoEl.src = blobUrl;
+            videoEl.play().catch(() => {});
+          }
+        });
+      }
 
       if (soundBtn && videoEl) {
         soundBtn.addEventListener('click', (e) => {
@@ -927,9 +1111,13 @@
       }
 
     } else if (post.tipo === 'carrusel') {
-      const slidesHTML = archivos.map(item => `
-        <div class="ig-carousel-slide">
-          ${item.tipo === 'video' ? `<video src="${item.url}" playsinline loop autoplay muted></video>` : `<img src="${item.url}" alt="Slide">`}
+      const slidesHTML = archivos.map((item, idx) => `
+        <div class="ig-carousel-slide" data-slide-idx="${idx}">
+          ${item.tipo === 'video' ? `
+            <video ${item.url ? `src="${item.url}"` : ''} poster="${item.thumb || ''}" playsinline loop autoplay muted data-media-id="${item.id || ''}"></video>
+          ` : `
+            <img src="${item.url || item.thumb || '../assets/kori-mark.png'}" alt="Slide">
+          `}
         </div>
       `).join('');
 
@@ -946,6 +1134,18 @@
           <div class="ig-carousel-dots" id="ig-carousel-dots-wrap">${dotsHTML}</div>
         ` : ''}
       `;
+
+      // Cargar blobs de IndexedDB para videos del carrusel si no tienen url activa
+      mediaBox.querySelectorAll('video[data-media-id]').forEach(v => {
+        if (!v.src && v.dataset.mediaId) {
+          getMediaBlob(v.dataset.mediaId).then(rec => {
+            if (rec && rec.blob) {
+              v.src = URL.createObjectURL(rec.blob);
+              v.play().catch(() => {});
+            }
+          });
+        }
+      });
 
       setupCarouselControls(archivos.length);
 
@@ -1268,21 +1468,68 @@
     }
   }
 
-  // Reducir y optimizar imagen a calidad web ligera (max 1080px, WebP 80%) y descartar original
+  // Extraer fotograma representativo del video para póster y miniatura
+  function extractVideoPoster(file) {
+    return new Promise((resolve) => {
+      try {
+        const video = document.createElement('video');
+        const url = URL.createObjectURL(file);
+        video.src = url;
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'metadata';
+
+        let resolved = false;
+        const finish = (posterUrl) => {
+          if (!resolved) {
+            resolved = true;
+            resolve(posterUrl);
+          }
+        };
+
+        video.onloadedmetadata = () => {
+          const seekTime = Math.min(0.5, (video.duration || 1) / 2);
+          video.currentTime = seekTime;
+        };
+
+        video.onseeked = () => {
+          try {
+            let width = video.videoWidth || 720;
+            let height = video.videoHeight || 1280;
+            const maxDim = 1080;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, width, height);
+            const poster = canvas.toDataURL('image/webp', 0.8);
+            finish(poster);
+          } catch (err) {
+            console.warn('Error capturando fotograma de video:', err);
+            finish('../assets/kori-mark.png');
+          }
+        };
+
+        video.onerror = () => finish('../assets/kori-mark.png');
+        setTimeout(() => finish('../assets/kori-mark.png'), 3500);
+      } catch (e) {
+        resolve('../assets/kori-mark.png');
+      }
+    });
+  }
+
+  // Reducir y optimizar imagen a calidad web ligera (max 1080px, WebP 80%)
   function compressImageToWebQuality(file, maxDimension = 1080, quality = 0.8) {
     return new Promise((resolve) => {
-      if (file.type.startsWith('video')) {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          resolve({
-            url: event.target.result,
-            tipo: 'video'
-          });
-        };
-        reader.readAsDataURL(file);
-        return;
-      }
-
       const img = new Image();
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -1294,7 +1541,7 @@
               width = maxDimension;
             } else {
               width = Math.round((width * maxDimension) / height);
-              height = maxDimension;
+              height = maxDim;
             }
           }
           const canvas = document.createElement('canvas');
@@ -1303,35 +1550,151 @@
           const ctx = canvas.getContext('2d');
           ctx.drawImage(img, 0, 0, width, height);
 
-          // WebP comprimido de alta definición optimizado para la web
           const compressedDataUrl = canvas.toDataURL('image/webp', quality);
           resolve({
             url: compressedDataUrl,
             tipo: 'imagen'
           });
         };
+        img.onerror = () => {
+          resolve({ url: event.target.result, tipo: 'imagen' });
+        };
         img.src = event.target.result;
       };
+      reader.onerror = () => resolve({ url: '../assets/kori-mark.png', tipo: 'imagen' });
       reader.readAsDataURL(file);
     });
   }
 
+  // Procesar un archivo individual (video o foto)
+  async function processSingleMediaFile(file, onProgress) {
+    const isVideo = file.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
+    const mediaId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+
+    if (isVideo) {
+      if (onProgress) onProgress('Extrayendo fotograma...');
+      const objectUrl = URL.createObjectURL(file);
+      const poster = await extractVideoPoster(file);
+
+      if (onProgress) onProgress('Guardando en almacenamiento local...');
+      await saveMediaBlob(mediaId, file, { tipo: 'video', poster, name: file.name });
+
+      if (onProgress) onProgress('Listo ✓');
+      return {
+        id: mediaId,
+        tipo: 'video',
+        url: objectUrl,
+        thumb: poster,
+        name: file.name,
+        size: file.size,
+        hasBlob: true,
+        status: 'ready'
+      };
+    } else {
+      if (onProgress) onProgress('Optimizando WebP...');
+      const compressed = await compressImageToWebQuality(file);
+
+      if (onProgress) onProgress('Guardando...');
+      await saveMediaBlob(mediaId, file, { tipo: 'imagen', poster: compressed.url, name: file.name });
+
+      if (onProgress) onProgress('Listo ✓');
+      return {
+        id: mediaId,
+        tipo: 'imagen',
+        url: compressed.url,
+        thumb: compressed.url,
+        name: file.name,
+        size: file.size,
+        hasBlob: true,
+        status: 'ready'
+      };
+    }
+  }
+
+  // Actualizar la interfaz visual de progreso de subida
+  function updateUploadProgressUI(percent, label, files) {
+    const container = document.getElementById('media-upload-progress-container');
+    const labelEl = document.getElementById('upload-progress-label');
+    const pctEl = document.getElementById('upload-progress-percentage');
+    const fillEl = document.getElementById('upload-progress-bar-fill');
+    const listEl = document.getElementById('upload-progress-files-list');
+
+    if (!container) return;
+
+    container.classList.remove('hidden');
+    if (labelEl) labelEl.textContent = label || 'Procesando archivos...';
+    if (pctEl) pctEl.textContent = `${Math.min(100, Math.round(percent))}%`;
+    if (fillEl) fillEl.style.width = `${Math.min(100, percent)}%`;
+
+    if (listEl && files && files.length > 0) {
+      listEl.innerHTML = files.map(f => `
+        <div class="upload-file-item">
+          <span class="upload-file-name" title="${f.name}">
+            ${f.type && f.type.startsWith('video') ? '🎬' : '🖼️'} ${f.name}
+            <span style="color:#64748b; font-size:0.68rem; margin-left:4px;">(${(f.size / (1024 * 1024)).toFixed(1)} MB)</span>
+          </span>
+          <span class="upload-file-status status-${f.status || 'loading'}">
+            ${f.statusText || 'Procesando...'}
+          </span>
+        </div>
+      `).join('');
+    }
+  }
+
   async function handleMediaUpload(e) {
-    const files = Array.from(e.target.files);
-    if (!files || files.length === 0) return;
+    const rawFiles = Array.from(e.target.files || []);
+    if (!rawFiles || rawFiles.length === 0) return;
 
-    showCalendarToast('Optimizando archivos a calidad web...', 'info');
+    const filesState = rawFiles.map(f => ({
+      file: f,
+      name: f.name,
+      size: f.size,
+      type: f.type,
+      status: 'loading',
+      statusText: 'Iniciando...'
+    }));
 
-    for (const file of files) {
+    activeUploadFilesState = filesState;
+    isUploadingMedia = true;
+    updateUploadProgressUI(5, 'Iniciando procesamiento de archivos...', filesState);
+
+    const totalFiles = rawFiles.length;
+
+    for (let i = 0; i < totalFiles; i++) {
+      const fItem = filesState[i];
+      fItem.status = 'optimizing';
+      fItem.statusText = fItem.type && fItem.type.startsWith('video') ? 'Extrayendo fotograma...' : 'Optimizando WebP...';
+      const pct = Math.round((i / totalFiles) * 85) + 5;
+      updateUploadProgressUI(pct, `Procesando ${i + 1} de ${totalFiles}...`, filesState);
+
       try {
-        const item = await compressImageToWebQuality(file);
-        tempUploadedMedia.push(item);
+        const processed = await processSingleMediaFile(fItem.file, (status) => {
+          fItem.statusText = status;
+          updateUploadProgressUI(pct, `Procesando ${i + 1} de ${totalFiles}...`, filesState);
+        });
+
+        tempUploadedMedia.push(processed);
+        fItem.status = 'done';
+        fItem.statusText = 'Listo ✓';
+        renderMediaThumbnails();
       } catch (err) {
         console.error('Error al optimizar archivo:', err);
+        fItem.status = 'loading';
+        fItem.statusText = 'Error';
       }
     }
-    renderMediaThumbnails();
-    e.target.value = ''; // Descartar archivo original liberando memoria
+
+    isUploadingMedia = false;
+    updateUploadProgressUI(100, '¡Todos los archivos optimizados y listos!', filesState);
+
+    setTimeout(() => {
+      const container = document.getElementById('media-upload-progress-container');
+      if (container && !isUploadingMedia) {
+        container.classList.add('hidden');
+      }
+    }, 3500);
+
+    if (e.target) e.target.value = '';
   }
 
   function renderMediaThumbnails() {
@@ -1344,14 +1707,14 @@
     }
 
     strip.innerHTML = tempUploadedMedia.map((m, idx) => `
-      <div style="position:relative; display:inline-block;">
+      <div style="position:relative; display:inline-block; border-radius:8px; overflow:hidden;">
         ${m.tipo === 'video' ? `
-          <video src="${m.url}" class="media-thumb-item" muted></video>
-          <span style="position:absolute; bottom:2px; right:4px; font-size:10px; background:rgba(0,0,0,0.7); padding:1px 4px; border-radius:3px;">🎬</span>
+          <img src="${m.thumb || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Video Thumbnail">
+          <span style="position:absolute; bottom:3px; right:4px; font-size:10px; background:rgba(0,0,0,0.8); padding:1px 5px; border-radius:4px; color:#fff; font-weight:700;">🎬 Video</span>
         ` : `
-          <img src="${m.url}" class="media-thumb-item" alt="Thumb">
+          <img src="${m.thumb || m.url || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Thumb">
         `}
-        <button type="button" onclick="window.ContentCalendar.removeMediaItem(${idx})" style="position:absolute; top:-4px; right:-4px; background:#ef4444; color:#fff; border:none; width:18px; height:18px; border-radius:50%; font-size:10px; cursor:pointer;">✕</button>
+        <button type="button" onclick="window.ContentCalendar.removeMediaItem(${idx})" style="position:absolute; top:2px; right:2px; background:rgba(239,68,68,0.9); color:#fff; border:none; width:18px; height:18px; border-radius:50%; font-size:10px; cursor:pointer; display:flex; align-items:center; justify-content:center; z-index:2;">✕</button>
       </div>
     `).join('');
   }
@@ -1378,16 +1741,21 @@
       urls.forEach(u => {
         if (!tempUploadedMedia.some(m => m.url === u)) {
           tempUploadedMedia.push({
+            id: 'url_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
             url: u,
+            thumb: u.endsWith('.mp4') ? '../assets/kori-mark.png' : u,
             tipo: u.endsWith('.mp4') ? 'video' : 'imagen'
           });
         }
       });
     }
 
-    if (tempUploadedMedia.length === 0) {
+    const isBackground = isUploadingMedia;
+
+    if (tempUploadedMedia.length === 0 && !isBackground) {
       tempUploadedMedia.push({
         url: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/foto.webp',
+        thumb: 'https://tenchamatcheria.com/productos/02-creaciones-de-matcha/01-yuzu-coco/foto.webp',
         tipo: 'imagen'
       });
     }
@@ -1403,13 +1771,38 @@
       hashtags: hashtagsInput ? hashtagsInput.value.trim() : '',
       notas: '',
       estado: statusSelect ? statusSelect.value : 'pendiente',
-      archivos: tempUploadedMedia,
+      archivos: [...tempUploadedMedia],
+      backgroundProcessing: isBackground,
       modificadoFecha: Date.now()
     };
 
     savePost(postObj);
     closePostEditor();
     renderCalendar();
+
+    if (isBackground) {
+      showCalendarToast('⏳ Guardando en segundo plano... Tus archivos se están procesando sin interrumpir tu navegación.', 'warning');
+
+      // Monitoreo en segundo plano hasta finalizar la optimización y guardado
+      const checkInterval = setInterval(() => {
+        if (!isUploadingMedia) {
+          clearInterval(checkInterval);
+          const all = getAllPosts();
+          const target = all.find(p => p.id === postId);
+          if (target) {
+            target.archivos = tempUploadedMedia.length > 0 ? [...tempUploadedMedia] : target.archivos;
+            target.backgroundProcessing = false;
+            savePost(target);
+            renderCalendar();
+            if (calendarState.selectedPostId === postId) {
+              openInstagramPreview(postId);
+            }
+            showCalendarToast(`✓ Archivos de "${target.titulo}" procesados y guardados correctamente.`, 'success');
+          }
+        }
+      }, 500);
+      return;
+    }
 
     // Si estaba abierto el preview, actualizarlo
     if (calendarState.selectedPostId === postId) {
