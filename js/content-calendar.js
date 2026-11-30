@@ -401,6 +401,17 @@
     });
   }
 
+  // Sanitizador seguro para strings HTML
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   // Gestión de marcas de color por día para planificación (Exclusivo Superadmin)
   function getAllDayMarkers() {
     try {
@@ -810,6 +821,9 @@
               </div>
             </div>
 
+            <!-- Notas para Edición / Observaciones del Cliente -->
+            <div id="sidebar-notes-container"></div>
+
             <div class="ig-section-box" id="sidebar-copy-container">
               <span class="ig-section-label">Copy del Post</span>
               <div id="sidebar-copy-text" class="sidebar-copy-scrollable" style="font-size:0.85rem; color:#f1f5f9; line-height:1.5; white-space:pre-wrap; max-height:180px; overflow-y:auto; padding-right:4px;"></div>
@@ -911,6 +925,15 @@
               <div class="form-group">
                 <label for="editor-post-hashtags" class="form-label">Hashtags</label>
                 <input type="text" id="editor-post-hashtags" class="form-input" placeholder="#TenchaMatcheria #SantiagoCafes #MatchaLover">
+              </div>
+
+              <!-- Notas para Edición / Anotaciones -->
+              <div class="form-group" id="group-post-notas">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <label for="editor-post-notas" class="form-label" style="margin-bottom:0;">📝 Notas para Edición (Anotaciones)</label>
+                  <button type="button" id="btn-clear-editor-notes" style="display:none; background:none; border:none; color:#f87171; font-size:0.75rem; cursor:pointer; font-weight:600;">🗑️ Borrar nota (Corregida)</button>
+                </div>
+                <textarea id="editor-post-notas" class="form-input" rows="2" placeholder="Notas, especificaciones o correcciones solicitadas por el cliente..." style="resize:vertical;"></textarea>
               </div>
 
               <!-- Estado de la Publicación (Superadmin) -->
@@ -1215,12 +1238,19 @@
             statusText = 'Cambios';
           }
 
+          const hasNote = Boolean(post.notas && post.notas.trim());
           const firstMedia = post.archivos && post.archivos[0] ? post.archivos[0] : null;
           const thumbUrl = firstMedia ? (firstMedia.thumb || firstMedia.url) : '../assets/kori-mark.png';
 
           return `
-            <div class="cal-post-thumb-item status-post-${post.estado}" draggable="true" data-post-id="${post.id}" title="${post.titulo} • ${statusText}">
+            <div class="cal-post-thumb-item status-post-${post.estado}" draggable="true" data-post-id="${post.id}" title="${escapeHtml(post.titulo)} • ${statusText}${hasNote ? ' • 🔴 Nota: ' + escapeHtml(post.notas) : ''}">
               <img class="cal-post-thumb-img" src="${thumbUrl}" alt="Thumbnail" onerror="this.src='../assets/kori-mark.png'">
+              ${hasNote ? `
+                <div class="cal-post-note-balloon" title="Anotaciones de edición: ${escapeHtml(post.notas)}">
+                  <span class="cal-post-note-dot"></span>
+                  <span>Nota</span>
+                </div>
+              ` : ''}
               <div class="cal-post-status-pill ${pillClass}">
                 <span>${post.backgroundProcessing ? '⏳' : typeIcon}</span>
                 <span>${statusText}</span>
@@ -1435,6 +1465,132 @@
     if (sideCopy) sideCopy.textContent = post.copy || 'Sin texto asignado.';
     if (sideHashtags) sideHashtags.textContent = post.hashtags || '';
 
+    // Renderizado de Notas para Edición / Anotaciones del Cliente
+    const notesContainer = document.getElementById('sidebar-notes-container');
+    if (notesContainer) {
+      const isSuper = calendarState.userRole === 'superadmin';
+      const hasNote = Boolean(post.notas && post.notas.trim());
+
+      if (hasNote) {
+        notesContainer.innerHTML = `
+          <div class="ig-notes-box has-note" id="sidebar-notes-box">
+            <div class="ig-notes-header">
+              <div class="ig-notes-title-wrap">
+                <span class="ig-notes-pulse-dot"></span>
+                <span class="ig-notes-title">${isSuper ? 'Nota para Edición (Cliente)' : 'Tus Anotaciones para Edición'}</span>
+              </div>
+              <button type="button" class="btn-clear-note" id="btn-clear-post-note" title="Marcar como corregida y eliminar nota">
+                🗑️ Borrar nota (Corregida)
+              </button>
+            </div>
+            <div class="ig-notes-text" id="ig-notes-text-display">${escapeHtml(post.notas)}</div>
+            <div class="ig-notes-footer-actions">
+              <button type="button" class="btn-edit-note" id="btn-edit-post-note">✏️ Modificar anotación</button>
+            </div>
+            <div class="ig-notes-inline-form" id="ig-notes-inline-form" style="display:none;">
+              <textarea class="ig-notes-textarea" id="ig-notes-edit-textarea" placeholder="Escribe aquí las especificaciones o correcciones solicitadas..."></textarea>
+              <div class="ig-notes-form-buttons">
+                <button type="button" class="btn-cancel-note" id="btn-cancel-edit-note">Cancelar</button>
+                <button type="button" class="btn-save-note" id="btn-save-inline-note">Guardar Anotación</button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else {
+        notesContainer.innerHTML = `
+          <div class="ig-notes-box no-note" id="sidebar-notes-box">
+            <div class="ig-notes-header">
+              <span class="ig-section-label" style="margin-bottom:0;">📝 Notas para Edición</span>
+              <button type="button" class="btn-add-note-action" id="btn-add-post-note">
+                + Agregar Anotación
+              </button>
+            </div>
+            <div class="ig-notes-empty-hint" id="ig-notes-empty-hint">
+              ${isSuper 
+                ? 'El cliente no ha dejado observaciones para esta publicación.' 
+                : '¿Necesitas ajustes en el video, foto o copy? Agrega tus notas aquí y Kori Films las corregirá.'}
+            </div>
+            <div class="ig-notes-inline-form" id="ig-notes-inline-form" style="display:none;">
+              <textarea class="ig-notes-textarea" id="ig-notes-edit-textarea" placeholder="Escribe aquí las especificaciones, correcciones o detalles que deseas que Kori Films ajuste..."></textarea>
+              <div class="ig-notes-form-buttons">
+                <button type="button" class="btn-cancel-note" id="btn-cancel-edit-note">Cancelar</button>
+                <button type="button" class="btn-save-note" id="btn-save-inline-note">Guardar Anotación</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Eventos de Notas
+      const btnClearNote = document.getElementById('btn-clear-post-note');
+      if (btnClearNote) {
+        btnClearNote.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (confirm('¿Deseas marcar esta nota como corregida y eliminarla? Desaparecerá el aviso de nota del calendario.')) {
+            post.notas = '';
+            if (post.estado === 'cambios') {
+              post.estado = isSuper ? 'aprobado' : 'pendiente';
+            }
+            savePost(post);
+            renderCalendar();
+            openInstagramPreview(postId);
+            showCalendarToast('✓ Nota eliminada y marcada como corregida', 'success');
+          }
+        });
+      }
+
+      const inlineForm = document.getElementById('ig-notes-inline-form');
+      const editTextarea = document.getElementById('ig-notes-edit-textarea');
+      const emptyHint = document.getElementById('ig-notes-empty-hint');
+      const btnAddNote = document.getElementById('btn-add-post-note');
+      const btnEditNote = document.getElementById('btn-edit-post-note');
+      const btnCancelEdit = document.getElementById('btn-cancel-edit-note');
+      const btnSaveInline = document.getElementById('btn-save-inline-note');
+
+      const showInlineForm = () => {
+        if (inlineForm) {
+          inlineForm.style.display = 'flex';
+          if (editTextarea) {
+            editTextarea.value = post.notas || '';
+            editTextarea.focus();
+          }
+          if (emptyHint) emptyHint.style.display = 'none';
+          if (btnAddNote) btnAddNote.style.display = 'none';
+          if (btnEditNote) btnEditNote.style.display = 'none';
+        }
+      };
+
+      if (btnAddNote) btnAddNote.addEventListener('click', showInlineForm);
+      if (btnEditNote) btnEditNote.addEventListener('click', showInlineForm);
+
+      if (btnCancelEdit) {
+        btnCancelEdit.addEventListener('click', () => {
+          if (inlineForm) inlineForm.style.display = 'none';
+          if (emptyHint) emptyHint.style.display = 'block';
+          if (btnAddNote) btnAddNote.style.display = 'inline-flex';
+          if (btnEditNote) btnEditNote.style.display = 'inline-block';
+        });
+      }
+
+      if (btnSaveInline) {
+        btnSaveInline.addEventListener('click', () => {
+          const val = (editTextarea ? editTextarea.value : '').trim();
+          if (!val) {
+            alert('Por favor ingresa alguna anotación o haz clic en Cancelar.');
+            return;
+          }
+          post.notas = val;
+          if (post.estado !== 'publicado') {
+            post.estado = 'cambios';
+          }
+          savePost(post);
+          renderCalendar();
+          openInstagramPreview(postId);
+          showCalendarToast('✓ Anotación guardada. Aparecerá el globito de nota en el calendario.', 'warning');
+        });
+      }
+    }
+
     // Renderizado Multimedia según formato
     mediaBox.className = `ig-media-box ${post.tipo === 'reel' ? 'aspect-reel' : 'aspect-post'}`;
     mediaBox.innerHTML = '';
@@ -1603,9 +1759,25 @@
       const btnReqChanges = document.getElementById('btn-action-request-changes');
       if (btnReqChanges) {
         btnReqChanges.addEventListener('click', () => {
-          const notes = prompt('Ingresa los cambios o comentarios que deseas solicitar a Kori Films:', post.notas || '');
-          if (notes !== null) {
-            requestChanges(postId, notes);
+          const form = document.getElementById('ig-notes-inline-form');
+          const textarea = document.getElementById('ig-notes-edit-textarea');
+          if (form) {
+            form.style.display = 'flex';
+            if (textarea) {
+              textarea.value = post.notas || '';
+              textarea.focus();
+            }
+            const emptyHint = document.getElementById('ig-notes-empty-hint');
+            if (emptyHint) emptyHint.style.display = 'none';
+            const btnAdd = document.getElementById('btn-add-post-note');
+            if (btnAdd) btnAdd.style.display = 'none';
+            const btnEdit = document.getElementById('btn-edit-post-note');
+            if (btnEdit) btnEdit.style.display = 'none';
+          } else {
+            const notes = prompt('Ingresa los cambios o comentarios que deseas solicitar a Kori Films:', post.notas || '');
+            if (notes !== null) {
+              requestChanges(postId, notes);
+            }
           }
         });
       }
@@ -1733,6 +1905,21 @@
     showCalendarToast('Cambios solicitados enviados a Kori Films 💬', 'warning');
   }
 
+  function deletePostNote(postId) {
+    const post = getLocalPosts().find(p => p.id === postId);
+    if (!post) return;
+
+    post.notas = '';
+    if (post.estado === 'cambios') {
+      post.estado = calendarState.userRole === 'superadmin' ? 'aprobado' : 'pendiente';
+    }
+
+    savePost(post);
+    renderCalendar();
+    openInstagramPreview(postId);
+    showCalendarToast('✓ Nota eliminada y marcada como corregida', 'success');
+  }
+
   function publishPost(postId) {
     const post = getLocalPosts().find(p => p.id === postId);
     if (!post) return;
@@ -1771,6 +1958,9 @@
     const groupSchedule = document.getElementById('group-post-schedule');
     const groupMedia = document.getElementById('group-post-media');
     const groupStatus = document.getElementById('group-post-status');
+    const groupNotas = document.getElementById('group-post-notas');
+    const notasInput = document.getElementById('editor-post-notas');
+    const btnClearEditorNotes = document.getElementById('btn-clear-editor-notes');
 
     tempUploadedMedia = [];
 
@@ -1781,6 +1971,7 @@
       if (groupSchedule) groupSchedule.style.display = 'none';
       if (groupMedia) groupMedia.style.display = 'none';
       if (groupStatus) groupStatus.style.display = 'none';
+      if (groupNotas) groupNotas.style.display = 'none';
     } else {
       if (modalTitle) modalTitle.textContent = postId ? 'Editar Publicación' : 'Programar Nuevo Contenido';
       if (groupFormat) groupFormat.style.display = 'block';
@@ -1788,6 +1979,7 @@
       if (groupSchedule) groupSchedule.style.display = 'block';
       if (groupMedia) groupMedia.style.display = 'block';
       if (groupStatus) groupStatus.style.display = calendarState.userRole === 'superadmin' ? 'block' : 'none';
+      if (groupNotas) groupNotas.style.display = 'block';
     }
 
     if (postId) {
@@ -1799,6 +1991,17 @@
         if (copyInput) copyInput.value = post.copy || '';
         if (hashtagsInput) hashtagsInput.value = post.hashtags || '';
         if (statusSelect) statusSelect.value = post.estado || 'pendiente';
+        if (notasInput) notasInput.value = post.notas || '';
+
+        if (btnClearEditorNotes) {
+          btnClearEditorNotes.style.display = (post.notas && post.notas.trim()) ? 'inline-block' : 'none';
+          btnClearEditorNotes.onclick = () => {
+            if (confirm('¿Deseas borrar esta nota y marcarla como corregida?')) {
+              if (notasInput) notasInput.value = '';
+              btnClearEditorNotes.style.display = 'none';
+            }
+          };
+        }
 
         // Formato activo
         document.querySelectorAll('.format-choice-btn').forEach(btn => {
@@ -1833,6 +2036,8 @@
       if (hashtagsInput) hashtagsInput.value = (draft && draft.hashtags) || `#${calendarState.currentLocalHandle.replace(/\./g, '')} #SantiagoCafes #GastronomiaChile`;
       if (statusSelect) statusSelect.value = 'pendiente';
       if (urlsInput) urlsInput.value = '';
+      if (notasInput) notasInput.value = '';
+      if (btnClearEditorNotes) btnClearEditorNotes.style.display = 'none';
 
       const draftFormat = (draft && draft.tipo) || 'post';
       document.querySelectorAll('.format-choice-btn').forEach(btn => {
@@ -2152,6 +2357,8 @@
     const hashtagsInput = document.getElementById('editor-post-hashtags');
     const statusSelect = document.getElementById('editor-post-status-select');
     const urlsInput = document.getElementById('editor-media-urls-manual');
+    const notasInput = document.getElementById('editor-post-notas');
+    const existingPost = getLocalPosts().find(p => p.id === ((idInput && idInput.value.trim()) || ''));
 
     const activeFormatBtn = document.querySelector('.format-choice-btn.active');
     const format = activeFormatBtn ? activeFormatBtn.dataset.format : 'post';
@@ -2198,7 +2405,7 @@
       hora: '18:30',
       copy: copyInput ? copyInput.value.trim() : '',
       hashtags: hashtagsInput ? hashtagsInput.value.trim() : '',
-      notas: '',
+      notas: (notasInput ? notasInput.value.trim() : (existingPost ? existingPost.notas : '')) || '',
       estado: statusSelect ? statusSelect.value : 'pendiente',
       archivos: [...tempUploadedMedia],
       backgroundProcessing: isBackground,
@@ -2508,6 +2715,7 @@
     exportPDF: exportGridToPDF,
     approvePost,
     requestChanges,
+    deletePostNote,
     removeMediaItem: (idx) => {
       tempUploadedMedia.splice(idx, 1);
       tempUploadedMedia = cleanInvalidMediaItems(tempUploadedMedia);
