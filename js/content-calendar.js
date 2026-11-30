@@ -345,6 +345,38 @@
     return filtered;
   }
 
+  // Registro persistente de publicaciones eliminadas explícitamente para evitar resurrecciones
+  function getDeletedPostIds() {
+    try {
+      const stored = localStorage.getItem('kfc_deleted_post_ids');
+      return stored ? JSON.parse(stored) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function markPostAsDeleted(postId) {
+    if (!postId) return;
+    try {
+      const list = getDeletedPostIds();
+      if (!list.includes(postId)) {
+        list.push(postId);
+        localStorage.setItem('kfc_deleted_post_ids', JSON.stringify(list));
+      }
+    } catch (_) {}
+  }
+
+  function purgeSeedPosts(posts) {
+    if (!Array.isArray(posts)) return [];
+    // Si ya existen publicaciones reales creadas por el usuario, eliminar definitivamente los seed posts
+    const hasRealPosts = posts.some(p => p && p.id && !p.id.startsWith('post_seed_'));
+    if (hasRealPosts) {
+      ['post_seed_1', 'post_seed_2', 'post_seed_3', 'post_seed_4'].forEach(markPostAsDeleted);
+      return posts.filter(p => p && p.id && !p.id.startsWith('post_seed_'));
+    }
+    return posts;
+  }
+
   // Operaciones de lectura y escritura en almacenamiento local
   function getAllPosts() {
     let posts = null;
@@ -355,12 +387,22 @@
       }
     } catch (_) {}
 
+    const deletedIds = new Set(getDeletedPostIds());
+
     if (!posts || !Array.isArray(posts) || posts.length === 0) {
-      posts = getSeedPosts();
+      if (deletedIds.has('post_seed_1')) {
+        posts = [];
+      } else {
+        posts = getSeedPosts();
+      }
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
       } catch (_) {}
     }
+
+    // Filtrar posts eliminados y purgar semillas
+    posts = posts.filter(p => p && p.id && !deletedIds.has(p.id));
+    posts = purgeSeedPosts(posts);
 
     // Depurar cualquier fragmento inválido de base64 que se haya guardado previamente
     posts = posts.map(p => {
@@ -584,34 +626,66 @@
         if (!post.archivos || !Array.isArray(post.archivos)) continue;
         for (let a = 0; a < post.archivos.length; a++) {
           const arch = post.archivos[a];
-          // Si el thumb es base64 data URL, subirlo a Supabase Storage
-          if (arch.thumb && arch.thumb.startsWith('data:image/')) {
-            try {
-              const b = dataURLToBlob(arch.thumb);
-              if (b) {
-                const cloudThumb = await uploadMediaFileToCloud(b, post.localId || targetLocal, post.id, `${arch.tipo || 'foto'}_thumb.webp`, 'image/webp');
-                arch.thumb = cloudThumb;
-                if (!arch.url || arch.url.startsWith('blob:') || arch.url.startsWith('data:')) {
-                  arch.url = cloudThumb;
+
+          // FOTOS
+          if (arch.tipo !== 'video') {
+            if (arch.thumb && arch.thumb.startsWith('data:image/')) {
+              try {
+                const b = dataURLToBlob(arch.thumb);
+                if (b) {
+                  const cloudImg = await uploadMediaFileToCloud(b, post.localId || targetLocal, post.id, 'foto.webp', 'image/webp');
+                  arch.thumb = cloudImg;
+                  arch.url = cloudImg;
+                  modified = true;
                 }
-                modified = true;
+              } catch (eThumb) {
+                console.warn('Migración de miniatura local omitida:', eThumb);
               }
-            } catch (eThumb) {
-              console.warn('Migración de miniatura local omitida:', eThumb);
             }
           }
-          // Si es video y solo tiene blob local o URL vacía, intentar extraer de IndexedDB y subir a Supabase
-          if (arch.tipo === 'video' && (!arch.url || arch.url.startsWith('blob:'))) {
-            try {
-              const storedBlob = await getMediaBlob(arch.id);
-              if (storedBlob && (storedBlob.blob || storedBlob.buffer)) {
-                const fileBlob = storedBlob.blob || new Blob([storedBlob.buffer], { type: storedBlob.mimeType || 'video/mp4' });
-                const cloudVid = await uploadMediaFileToCloud(fileBlob, post.localId || targetLocal, post.id, arch.name || 'video.mp4', fileBlob.type || 'video/mp4');
-                arch.url = cloudVid;
-                modified = true;
+
+          // VIDEOS (Reels)
+          if (arch.tipo === 'video') {
+            // 1. Minutatura/póster si es base64
+            if (arch.thumb && arch.thumb.startsWith('data:image/')) {
+              try {
+                const b = dataURLToBlob(arch.thumb);
+                if (b) {
+                  const cloudPoster = await uploadMediaFileToCloud(b, post.localId || targetLocal, post.id, 'video_poster.webp', 'image/webp');
+                  arch.thumb = cloudPoster;
+                  modified = true;
+                }
+              } catch (_) {}
+            }
+
+            // 2. Comprobar si arch.url es un archivo de video real (.mp4, .mov, .webm)
+            // Si arch.url apunta a .webp o .jpg o está vacío o es blob: local
+            const isRealVideoUrl = arch.url && (
+              arch.url.endsWith('.mp4') || 
+              arch.url.endsWith('.mov') || 
+              arch.url.endsWith('.webm') || 
+              arch.url.includes('/animacion') ||
+              /\.(mp4|mov|webm)(\?|#|$)/i.test(arch.url)
+            );
+
+            if (!isRealVideoUrl) {
+              try {
+                const storedBlob = await getMediaBlob(arch.id);
+                if (storedBlob && (storedBlob.blob || storedBlob.buffer)) {
+                  const fileBlob = storedBlob.blob || new Blob([storedBlob.buffer], { type: storedBlob.mimeType || 'video/mp4' });
+                  let vidName = arch.name || 'video.mp4';
+                  if (!/\.(mp4|mov|webm)$/i.test(vidName)) vidName += '.mp4';
+                  const cloudVid = await uploadMediaFileToCloud(fileBlob, post.localId || targetLocal, post.id, vidName, fileBlob.type || 'video/mp4');
+                  arch.url = cloudVid;
+                  modified = true;
+                } else if (arch.url && (arch.url.endsWith('.webp') || arch.url.endsWith('.jpg'))) {
+                  // Limpiar para que el reproductor no intente reproducir una imagen como video
+                  arch.url = '';
+                  modified = true;
+                }
+              } catch (eVid) {
+                console.warn('Migración de video IndexedDB omitida:', eVid);
               }
-            } catch (eVid) {
-              console.warn('Migración de video IndexedDB omitida:', eVid);
             }
           }
         }
@@ -658,16 +732,20 @@
   }
 
   function mergePosts(localPosts, cloudPosts) {
-    if (!Array.isArray(cloudPosts) || cloudPosts.length === 0) return localPosts || [];
-    if (!Array.isArray(localPosts) || localPosts.length === 0) return cloudPosts;
+    const deletedIds = new Set(getDeletedPostIds());
+    const validCloud = (cloudPosts || []).filter(p => p && p.id && !deletedIds.has(p.id) && !p.id.startsWith('post_seed_'));
+    const validLocal = (localPosts || []).filter(p => p && p.id && !deletedIds.has(p.id) && !p.id.startsWith('post_seed_'));
+
+    if (validCloud.length === 0) return validLocal;
+    if (validLocal.length === 0) return validCloud;
 
     const postMap = new Map();
     // Añadir locales primero
-    (localPosts || []).forEach(p => {
+    validLocal.forEach(p => {
       if (p && p.id) postMap.set(p.id, p);
     });
     // Fusionar inteligentemente con datos de la nube
-    cloudPosts.forEach(cp => {
+    validCloud.forEach(cp => {
       if (!cp || !cp.id) return;
       if (!postMap.has(cp.id)) {
         postMap.set(cp.id, cp);
@@ -681,11 +759,11 @@
         } else {
           const merged = { ...cp, ...local };
           if (!merged.notas && cp.notas) merged.notas = cp.notas;
-          // Si la nube tiene URLs públicas reales de Supabase Storage y local no las tiene, preservarlas
+          // Si la nube tiene URLs de video reales .mp4 de Supabase Storage, conservarlas
           if (cp.archivos && Array.isArray(cp.archivos) && local.archivos && Array.isArray(local.archivos)) {
             merged.archivos = local.archivos.map((la, idx) => {
               const ca = cp.archivos[idx];
-              if (ca && ca.url && ca.url.startsWith('https://') && (!la.url || la.url.startsWith('blob:'))) {
+              if (ca && ca.url && (ca.url.endsWith('.mp4') || ca.url.endsWith('.mov')) && (!la.url || !la.url.endsWith('.mp4'))) {
                 return { ...la, url: ca.url, thumb: ca.thumb || la.thumb };
               }
               return la;
@@ -1177,6 +1255,7 @@
   }
 
   function deletePost(postId) {
+    markPostAsDeleted(postId);
     let all = getAllPosts();
     const postToDelete = all.find(p => p.id === postId);
     if (postToDelete && postToDelete.archivos) {
@@ -2167,6 +2246,10 @@
     if (post.tipo === 'reel') {
       const vid = archivos[0];
       let videoSrc = vid.url || '';
+      // Si por error previo videoSrc apunta a una miniatura .webp o .jpg, descartarla como fuente de video
+      if (videoSrc && (videoSrc.endsWith('.webp') || videoSrc.endsWith('.jpg') || videoSrc.endsWith('.png'))) {
+        videoSrc = '';
+      }
       const posterSrc = vid.thumb || createVideoPosterFallback(vid.name || post.titulo);
 
       mediaBox.innerHTML = `
@@ -2309,7 +2392,20 @@
         });
         videoEl.addEventListener('error', () => {
           if (spinner) spinner.style.display = 'none';
-          if (missingNotice) missingNotice.style.display = 'flex';
+          // Si falló la reproducción de la URL remota, intentar rescatar desde IndexedDB local
+          if (vid && vid.id) {
+            getMediaObjectUrl(vid.id).then(url => {
+              if (url && url !== videoEl.src) {
+                startVideoPlayback(url);
+                return;
+              }
+              if (missingNotice) missingNotice.style.display = 'flex';
+            }).catch(() => {
+              if (missingNotice) missingNotice.style.display = 'flex';
+            });
+          } else {
+            if (missingNotice) missingNotice.style.display = 'flex';
+          }
         });
 
         // Click en la pantalla del video para pausar o reanudar
@@ -2618,6 +2714,8 @@
     document.documentElement.style.overflow = '';
   }
 
+  let isProgrammaticModalClose = false;
+
   function closeInstagramPreview(fromPopState = false) {
     const modal = document.getElementById('instagram-post-preview-modal');
     if (modal) {
@@ -2637,6 +2735,7 @@
     }
 
     if (!fromPopState && window.history.state && window.history.state.kfcModal === 'instagram-preview') {
+      isProgrammaticModalClose = true;
       window.history.back();
     }
   }
@@ -2854,6 +2953,7 @@
     }
 
     if (!fromPopState && window.history.state && window.history.state.kfcModal === 'post-editor') {
+      isProgrammaticModalClose = true;
       window.history.back();
     }
   }
@@ -3384,7 +3484,17 @@
     if (popstateHandlerInstalled) return;
     popstateHandlerInstalled = true;
 
-    window.addEventListener('popstate', () => {
+    window.addEventListener('popstate', (e) => {
+      if (isProgrammaticModalClose) {
+        isProgrammaticModalClose = false;
+        const calModal = document.getElementById('instagram-calendar-modal');
+        if (calModal && (window.location.hash === '#calendario' || window.history.state?.kfcModal === 'calendar')) {
+          calModal.classList.remove('hidden');
+        }
+        return;
+      }
+
+      const currentState = e.state || window.history.state;
       const previewModal = document.getElementById('instagram-post-preview-modal');
       const isPreviewOpen = previewModal && !previewModal.classList.contains('hidden');
 
@@ -3393,6 +3503,14 @@
 
       const calModal = document.getElementById('instagram-calendar-modal');
       const isCalOpen = calModal && !calModal.classList.contains('hidden');
+
+      // Si el historial regresó a '#calendario', cerrar ventanas hijas pero NUNCA el calendario
+      if ((currentState && currentState.kfcModal === 'calendar') || window.location.hash === '#calendario') {
+        if (isPreviewOpen) closeInstagramPreview(true);
+        if (isEditorOpen) closePostEditor(true);
+        if (calModal) calModal.classList.remove('hidden');
+        return;
+      }
 
       if (isPreviewOpen) {
         // Al deslizar o presionar Atrás desde el post, cerrar SOLO el visor de Instagram y mantener el calendario
