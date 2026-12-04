@@ -739,6 +739,12 @@
     if (validCloud.length === 0) return validLocal;
     if (validLocal.length === 0) return validCloud;
 
+    const getEffectiveTime = (p) => Math.max(
+      Number(p.modificadoFecha || 0),
+      Number(p.aprobadoFecha || 0),
+      Number(p.creadoFecha || 0)
+    );
+
     const postMap = new Map();
     // Añadir locales primero
     validLocal.forEach(p => {
@@ -751,10 +757,11 @@
         postMap.set(cp.id, cp);
       } else {
         const local = postMap.get(cp.id);
-        const localTime = Number(local.modificadoFecha || local.creadoFecha || 0);
-        const cloudTime = Number(cp.modificadoFecha || cp.creadoFecha || 0);
+        const localTime = getEffectiveTime(local);
+        const cloudTime = getEffectiveTime(cp);
 
-        if (cloudTime > localTime) {
+        // Si la nube es igual o más reciente, prevalece la nube para evitar pisar cambios de otros usuarios
+        if (cloudTime >= localTime) {
           postMap.set(cp.id, { ...local, ...cp });
         } else {
           const merged = { ...cp, ...local };
@@ -998,19 +1005,48 @@
     return changed;
   }
 
+  let pendingSync = null;
+
   async function syncCalendarCloud(direction = 'both', silent = false) {
-    if (isSyncing) return;
+    if (isSyncing) {
+      // Encolar para no perder cambios locales (push) o lecturas pendientes
+      if (!pendingSync) {
+        pendingSync = { direction, silent };
+      } else {
+        if (pendingSync.direction !== direction && pendingSync.direction !== 'both') {
+          pendingSync.direction = 'both';
+        }
+        pendingSync.silent = pendingSync.silent && silent;
+      }
+      return;
+    }
     isSyncing = true;
     updateSyncButtonUI(true);
 
     try {
+      let didPullChange = false;
       if (direction === 'pull' || direction === 'both') {
-        await pullCalendarFromCloud();
+        didPullChange = await pullCalendarFromCloud();
       }
       if (direction === 'push' || direction === 'both') {
         await pushCalendarToCloud();
       }
       renderCalendar();
+
+      // Si hubo cambios nuevos desde la nube y hay un post abierto en preview (sin editar notas), refrescar su badge/estado
+      if (didPullChange) {
+        const previewModal = document.getElementById('instagram-post-preview-modal');
+        const notesForm = document.getElementById('ig-notes-inline-form');
+        const isEditingNotes = notesForm && notesForm.style.display !== 'none';
+        if (previewModal && !previewModal.classList.contains('hidden') && !isEditingNotes) {
+          const activeId = window.history.state && window.history.state.postId;
+          if (activeId) {
+            const exists = getLocalPosts().some(p => p.id === activeId);
+            if (exists) openInstagramPreview(activeId);
+          }
+        }
+      }
+
       if (!silent) {
         showCalendarToast('¡Sincronizado con la nube con éxito! ✓', 'success');
       }
@@ -1022,6 +1058,11 @@
     } finally {
       isSyncing = false;
       updateSyncButtonUI(false);
+      if (pendingSync) {
+        const next = pendingSync;
+        pendingSync = null;
+        syncCalendarCloud(next.direction, next.silent);
+      }
     }
   }
 
@@ -2807,9 +2848,11 @@
     const post = getLocalPosts().find(p => p.id === postId);
     if (!post) return;
 
+    const now = Date.now();
     post.estado = 'aprobado';
     post.aprobadoPor = calendarState.userEmail || (calendarState.userRole === 'superadmin' ? 'superadmin' : 'admin_local');
-    post.aprobadoFecha = Date.now();
+    post.aprobadoFecha = now;
+    post.modificadoFecha = now;
 
     savePost(post);
     renderCalendar();
@@ -2823,6 +2866,7 @@
 
     post.estado = 'cambios';
     post.notas = notes;
+    post.modificadoFecha = Date.now();
 
     savePost(post);
     renderCalendar();
@@ -2838,6 +2882,7 @@
     if (post.estado === 'cambios') {
       post.estado = calendarState.userRole === 'superadmin' ? 'aprobado' : 'pendiente';
     }
+    post.modificadoFecha = Date.now();
 
     savePost(post);
     renderCalendar();
@@ -2850,6 +2895,7 @@
     if (!post) return;
 
     post.estado = 'publicado';
+    post.modificadoFecha = Date.now();
     savePost(post);
     renderCalendar();
     openInstagramPreview(postId);
@@ -3676,7 +3722,7 @@
         window.history.pushState({ kfcModal: 'calendar' }, '', '#calendario');
       }
       try {
-        syncCalendarCloud('both', true).then(() => {
+        syncCalendarCloud('pull', true).then(() => {
           autoMigrateLocalMediaToCloud();
         });
       } catch (_) {}
@@ -3892,15 +3938,35 @@
   };
 
   // Pre-inicializar modales en el DOM y verificar auto-apertura por URL
+  let autoRefreshInterval = null;
   function initCalendarModule() {
     ensureModalsDOM();
     try {
       setTimeout(() => {
-        syncCalendarCloud('both', true).then(() => {
+        syncCalendarCloud('pull', true).then(() => {
           autoMigrateLocalMediaToCloud();
         });
       }, 300);
     } catch (_) {}
+
+    // Refresco automático en segundo plano mientras el calendario esté abierto (como la carta)
+    if (!autoRefreshInterval) {
+      autoRefreshInterval = setInterval(() => {
+        const modal = document.getElementById('instagram-calendar-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+          syncCalendarCloud('pull', true);
+        }
+      }, 15000);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        const modal = document.getElementById('instagram-calendar-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+          syncCalendarCloud('pull', true);
+        }
+      }
+    });
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const isAutoOpen = urlParams.get('gestor') === '1' || 
