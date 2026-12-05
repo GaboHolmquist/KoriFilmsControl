@@ -145,6 +145,50 @@ function renderLocalesList(locales) {
     container.appendChild(card);
   });
 
+  // Tarjeta dedicada para Tito Pen Shop (penstore.cl) — independiente de locales gastronómicos
+  const penCard = document.createElement('div');
+  penCard.className = 'local-card';
+  penCard.innerHTML = `
+    <div class="local-card-header">
+      <div class="local-brand">
+        <div class="local-avatar avatar-default" style="background: linear-gradient(135deg, #1e1b18, #3b2f1e); border: 1px solid rgba(212, 175, 55, 0.45);">
+          🖋️
+        </div>
+        <div>
+          <div class="local-title-row">
+            <h3 class="local-name">Tito Pen Shop</h3>
+            <span class="status-chip status-active">● Activo</span>
+          </div>
+          <p class="local-meta">Tienda de Plumas Fuente • penstore.cl</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="local-audit-balloon">
+      <div class="audit-balloon-header">
+        <div class="audit-balloon-icon">🛒</div>
+        <div class="audit-balloon-info">
+          <span class="audit-balloon-tag">Ecommerce + Mercado Pago</span>
+          <p class="audit-balloon-text">Catálogo en vivo conectado a Supabase (<code>tito-pen-shop</code>) con control de stock, precios y pedidos.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="local-actions">
+      <a href="penstore.html" class="btn btn-primary btn-block">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+          <path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4z"></path>
+        </svg>
+        Administrar Tienda
+      </a>
+      <a href="https://penstore.cl" target="_blank" class="btn btn-sm btn-outline" style="grid-column: 1 / -1; justify-content: center; font-size: 0.8rem; margin-top: 4px;">
+        Ver Tienda en Vivo (penstore.cl) ↗
+      </a>
+    </div>
+  `;
+  container.appendChild(penCard);
+
   document.querySelectorAll('.btn-manage-users').forEach((btn) => {
     btn.addEventListener('click', () => {
       const localId = btn.getAttribute('data-local-id');
