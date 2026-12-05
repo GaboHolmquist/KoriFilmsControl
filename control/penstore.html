@@ -141,6 +141,8 @@
           <button type="button" class="ps-filter-pill" data-filter="secondary">Carrusel Secundario (<span id="count-secondary">0</span>/3)</button>
           <button type="button" class="ps-filter-pill" data-filter="feat-new">★ Dest. Nuevas (<span id="count-feat-new">0</span>/2)</button>
           <button type="button" class="ps-filter-pill" data-filter="feat-used">★ Dest. Usadas (<span id="count-feat-used">0</span>/2)</button>
+          <button type="button" class="ps-filter-pill" data-filter="repuestos">Repuestos (<span id="count-repuestos">0</span>)</button>
+          <button type="button" class="ps-filter-pill" data-filter="accesorios">Accesorios (<span id="count-accesorios">0</span>)</button>
           <button type="button" class="ps-filter-pill" data-filter="inactive">Pausadas (<span id="count-inactive">0</span>)</button>
         </div>
         <div class="ps-toolbar-right">
@@ -213,10 +215,12 @@
             <input id="f-nibs" type="text" class="form-input" required placeholder="EF, F, M">
           </div>
           <div class="form-group">
-            <label class="form-label">Ubicación / Carrusel</label>
+            <label class="form-label">Categoría</label>
             <select id="f-category" class="form-input">
-              <option value="collection">Carrusel Principal (Colección Principal)</option>
-              <option value="vintage">Carrusel Secundario (Segunda Mano &amp; Vintage)</option>
+              <option value="collection">Colección Principal</option>
+              <option value="vintage">Segunda Mano &amp; Vintage</option>
+              <option value="repuestos">Repuestos</option>
+              <option value="accesorios">Accesorios</option>
             </select>
           </div>
           <div class="form-group">
@@ -319,6 +323,6 @@
 
   <div id="ps-toast" class="ps-toast hidden"></div>
 
-  <script type="module" src="../js/penstore-admin.js?v=5"></script>
+  <script type="module" src="../js/penstore-admin.js?v=6"></script>
 </body>
 </html>

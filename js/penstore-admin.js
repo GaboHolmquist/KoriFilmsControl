@@ -207,6 +207,8 @@ function updateFilterCounts() {
   setCount('count-secondary', allPens.filter((p) => Boolean(p.show_secondary_carousel)).length);
   setCount('count-feat-new', allPens.filter((p) => p.featured_section === 'new').length);
   setCount('count-feat-used', allPens.filter((p) => p.featured_section === 'used').length);
+  setCount('count-repuestos', allPens.filter((p) => p.category === 'repuestos').length);
+  setCount('count-accesorios', allPens.filter((p) => p.category === 'accesorios').length);
   setCount('count-inactive', allPens.filter((p) => !p.active).length);
 }
 
@@ -216,6 +218,8 @@ function getFilteredPens() {
     if (currentFilter === 'secondary' && !pen.show_secondary_carousel) return false;
     if (currentFilter === 'feat-new' && pen.featured_section !== 'new') return false;
     if (currentFilter === 'feat-used' && pen.featured_section !== 'used') return false;
+    if (currentFilter === 'repuestos' && pen.category !== 'repuestos') return false;
+    if (currentFilter === 'accesorios' && pen.category !== 'accesorios') return false;
     if (currentFilter === 'inactive' && pen.active) return false;
 
     if (currentSearch) {
