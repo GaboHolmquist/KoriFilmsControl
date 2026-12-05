@@ -8,8 +8,32 @@ import { getDbClient } from './data-client.js';
 const PENSTORE_ADMIN_API = 'https://quhgugcxkqrcoqnocdzm.supabase.co/functions/v1/admin-api';
 const PENSTORE_ANON_KEY = 'sb_publishable_9J_U24EBb7isw_sxnSN0bw_PWuGJ1Fe';
 
+const LIMIT_PRIMARY = 4;
+const LIMIT_SECONDARY = 3;
+const LIMIT_FEAT_NEW = 2;
+const LIMIT_FEAT_USED = 2;
+const LIMIT_GALLERY = 5;
+
 let allPens = [];
+let allOrders = [];
 let editingPenId = null;
+let editingGalleryImages = [];
+let currentFilter = 'all';
+let currentOrderFilter = 'active';
+let currentSearch = '';
+let currentViewMode = 'list'; // 'list' | 'grid'
+let toastTimeout = null;
+
+function showToast(message) {
+  const toast = document.getElementById('ps-toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => {
+    toast.classList.add('hidden');
+  }, 2600);
+}
 
 async function getAuthHeaders() {
   const client = getDbClient();
@@ -45,6 +69,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (emailEl) emailEl.textContent = session.email;
 
   setupTabs();
+  setupToolbar();
   setupModal();
   await loadPens();
 });
@@ -89,11 +114,350 @@ async function loadPens() {
   }
 }
 
+function setupToolbar() {
+  const pillsWrap = document.getElementById('ps-filter-pills');
+  const searchInput = document.getElementById('ps-search');
+  const btnList = document.getElementById('btn-view-list');
+  const btnGrid = document.getElementById('btn-view-grid');
+
+  if (pillsWrap) {
+    pillsWrap.querySelectorAll('.ps-filter-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentFilter = btn.dataset.filter || 'all';
+        pillsWrap.querySelectorAll('.ps-filter-pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderPens();
+      });
+    });
+  }
+
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      currentSearch = searchInput.value.trim().toLowerCase();
+      renderPens();
+    });
+  }
+
+  if (btnList && btnGrid) {
+    btnList.addEventListener('click', () => {
+      currentViewMode = 'list';
+      btnList.classList.add('active');
+      btnGrid.classList.remove('active');
+      renderPens();
+    });
+
+    btnGrid.addEventListener('click', () => {
+      currentViewMode = 'grid';
+      btnGrid.classList.add('active');
+      btnList.classList.remove('active');
+      renderPens();
+    });
+  }
+
+  const orderFiltersWrap = document.getElementById('ps-order-filters');
+  if (orderFiltersWrap) {
+    orderFiltersWrap.querySelectorAll('.ps-filter-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentOrderFilter = btn.dataset.orderFilter || 'active';
+        orderFiltersWrap.querySelectorAll('.ps-filter-pill').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderOrders();
+      });
+    });
+  }
+}
+
+async function quickUpdatePen(penId, patch, successMsg, triggerBtn) {
+  const pen = allPens.find((p) => p.id === penId);
+  if (!pen) return;
+
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const headers = await getAuthHeaders();
+    const updatedPen = { ...pen, ...patch };
+    const res = await fetch(PENSTORE_ADMIN_API, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        action: 'upsert_pen',
+        pen: updatedPen,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Error al actualizar el artículo');
+
+    const idx = allPens.findIndex((p) => p.id === penId);
+    if (idx >= 0) allPens[idx] = updatedPen;
+    renderPens();
+    if (successMsg) showToast(successMsg);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
+}
+
+function updateFilterCounts() {
+  const setCount = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setCount('count-all', allPens.length);
+  setCount('count-primary', allPens.filter((p) => Boolean(p.show_primary_carousel)).length);
+  setCount('count-secondary', allPens.filter((p) => Boolean(p.show_secondary_carousel)).length);
+  setCount('count-feat-new', allPens.filter((p) => p.featured_section === 'new').length);
+  setCount('count-feat-used', allPens.filter((p) => p.featured_section === 'used').length);
+  setCount('count-inactive', allPens.filter((p) => !p.active).length);
+}
+
+function getFilteredPens() {
+  return allPens.filter((pen) => {
+    if (currentFilter === 'primary' && !pen.show_primary_carousel) return false;
+    if (currentFilter === 'secondary' && !pen.show_secondary_carousel) return false;
+    if (currentFilter === 'feat-new' && pen.featured_section !== 'new') return false;
+    if (currentFilter === 'feat-used' && pen.featured_section !== 'used') return false;
+    if (currentFilter === 'inactive' && pen.active) return false;
+
+    if (currentSearch) {
+      const haystack = `${pen.brand} ${pen.model} ${pen.edition} ${pen.color} ${pen.id}`.toLowerCase();
+      if (!haystack.includes(currentSearch)) return false;
+    }
+    return true;
+  });
+}
+
+function validatePlacementLimits(candidatePen, excludeId = null) {
+  const others = allPens.filter((p) => p.id !== excludeId);
+  if (candidatePen.show_primary_carousel) {
+    const count = others.filter((p) => Boolean(p.show_primary_carousel)).length;
+    if (count >= LIMIT_PRIMARY) {
+      return `⚠️ Límite alcanzado: máximo ${LIMIT_PRIMARY} ítems en Carrusel Principal. Quita uno primero.`;
+    }
+  }
+  if (candidatePen.show_secondary_carousel) {
+    const count = others.filter((p) => Boolean(p.show_secondary_carousel)).length;
+    if (count >= LIMIT_SECONDARY) {
+      return `⚠️ Límite alcanzado: máximo ${LIMIT_SECONDARY} ítems en Carrusel Secundario. Quita uno primero.`;
+    }
+  }
+  if (candidatePen.featured_section === 'new') {
+    const count = others.filter((p) => p.featured_section === 'new').length;
+    if (count >= LIMIT_FEAT_NEW) {
+      return `⚠️ Límite alcanzado: máximo ${LIMIT_FEAT_NEW} ítems en Destacadas Nuevas. Quita uno primero.`;
+    }
+  }
+  if (candidatePen.featured_section === 'used') {
+    const count = others.filter((p) => p.featured_section === 'used').length;
+    if (count >= LIMIT_FEAT_USED) {
+      return `⚠️ Límite alcanzado: máximo ${LIMIT_FEAT_USED} ítems en Destacadas Usadas. Quita uno primero.`;
+    }
+  }
+  return null;
+}
+
+function renderPlacementButtonsHTML(pen) {
+  const isNew = pen.condition === 'new';
+  const isPrimary = Boolean(pen.show_primary_carousel);
+  const isSecondary = isNew && Boolean(pen.show_secondary_carousel);
+  const isFeatNew = isNew && pen.featured_section === 'new';
+  const isFeatUsed = !isNew && pen.featured_section === 'used';
+
+  return `
+    <button type="button" class="ps-place-btn btn-toggle-primary ${isPrimary ? 'active-primary' : ''}" data-id="${pen.id}" title="Carrusel Principal: acepta nuevas y usadas (máx ${LIMIT_PRIMARY})">
+      ${isPrimary ? '✓ ' : ''}Carrusel Principal
+    </button>
+    ${isNew ? `
+      <button type="button" class="ps-place-btn btn-toggle-secondary ${isSecondary ? 'active-secondary' : ''}" data-id="${pen.id}" title="Carrusel Secundario: solo productos nuevos (máx ${LIMIT_SECONDARY})">
+        ${isSecondary ? '✓ ' : ''}Carrusel Secundario
+      </button>
+      <button type="button" class="ps-place-btn btn-toggle-feat-new ${isFeatNew ? 'active-feat-new' : ''}" data-id="${pen.id}" title="Destacadas Nuevas (arriba, máx ${LIMIT_FEAT_NEW})">
+        ${isFeatNew ? '★ ' : '☆ '}Dest. Nueva
+      </button>
+    ` : `
+      <button type="button" class="ps-place-btn btn-toggle-feat-used ${isFeatUsed ? 'active-feat-used' : ''}" data-id="${pen.id}" title="Destacadas Usadas (abajo, máx ${LIMIT_FEAT_USED})">
+        ${isFeatUsed ? '★ ' : '☆ '}Dest. Usada
+      </button>
+    `}
+  `;
+}
+
+function bindPenActionEvents(container) {
+  container.querySelectorAll('.btn-edit-pen').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (pen) openModal(pen);
+    });
+  });
+
+  container.querySelectorAll('.btn-toggle-pen').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (!pen) return;
+      const nextActive = !pen.active;
+      await quickUpdatePen(
+        pen.id,
+        { active: nextActive },
+        nextActive ? `${pen.brand} ${pen.model} activada en tienda ✓` : `${pen.brand} ${pen.model} pausada`,
+        btn
+      );
+    });
+  });
+
+  container.querySelectorAll('.btn-toggle-primary').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (!pen) return;
+      const nextVal = !pen.show_primary_carousel;
+      const errMsg = validatePlacementLimits({ ...pen, show_primary_carousel: nextVal }, pen.id);
+      if (errMsg) {
+        showToast(errMsg);
+        return;
+      }
+      await quickUpdatePen(
+        pen.id,
+        { show_primary_carousel: nextVal },
+        nextVal ? `${pen.brand} ${pen.model} → Carrusel Principal ✓` : `${pen.brand} ${pen.model} quitada de Carrusel Principal`,
+        btn
+      );
+    });
+  });
+
+  container.querySelectorAll('.btn-toggle-secondary').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (!pen) return;
+      const nextVal = !pen.show_secondary_carousel;
+      const errMsg = validatePlacementLimits({ ...pen, show_secondary_carousel: nextVal }, pen.id);
+      if (errMsg) {
+        showToast(errMsg);
+        return;
+      }
+      await quickUpdatePen(
+        pen.id,
+        { show_secondary_carousel: nextVal },
+        nextVal ? `${pen.brand} ${pen.model} → Carrusel Secundario ✓` : `${pen.brand} ${pen.model} quitada de Carrusel Secundario`,
+        btn
+      );
+    });
+  });
+
+  container.querySelectorAll('.btn-toggle-feat-new').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (!pen) return;
+      const nextSection = pen.featured_section === 'new' ? null : 'new';
+      const errMsg = validatePlacementLimits({ ...pen, featured_section: nextSection }, pen.id);
+      if (errMsg) {
+        showToast(errMsg);
+        return;
+      }
+      await quickUpdatePen(
+        pen.id,
+        { featured_section: nextSection, featured: nextSection !== null },
+        nextSection === 'new'
+          ? `${pen.brand} ${pen.model} → Destacadas Nuevas ★`
+          : `${pen.brand} ${pen.model} quitada de Destacadas Nuevas`,
+        btn
+      );
+    });
+  });
+
+  container.querySelectorAll('.btn-toggle-feat-used').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (!pen) return;
+      const nextSection = pen.featured_section === 'used' ? null : 'used';
+      const errMsg = validatePlacementLimits({ ...pen, featured_section: nextSection }, pen.id);
+      if (errMsg) {
+        showToast(errMsg);
+        return;
+      }
+      await quickUpdatePen(
+        pen.id,
+        { featured_section: nextSection, featured: nextSection !== null },
+        nextSection === 'used'
+          ? `${pen.brand} ${pen.model} → Destacadas Usadas ★`
+          : `${pen.brand} ${pen.model} quitada de Destacadas Usadas`,
+        btn
+      );
+    });
+  });
+}
+
 function renderPens() {
+  updateFilterCounts();
+  const listWrap = document.getElementById('pens-list-wrap');
   const grid = document.getElementById('pens-grid');
+  const filtered = getFilteredPens();
+
+  if (currentViewMode === 'list') {
+    listWrap.classList.remove('hidden');
+    grid.classList.add('hidden');
+    listWrap.innerHTML = '';
+
+    if (filtered.length === 0) {
+      listWrap.innerHTML = '<div class="ps-order-card"><p class="text-muted" style="margin:0;">No hay artículos que coincidan con este filtro.</p></div>';
+      return;
+    }
+
+    const header = document.createElement('div');
+    header.className = 'ps-list-header';
+    header.innerHTML = `
+      <span>Artículo</span>
+      <span>Precio / Stock</span>
+      <span>Ubicación en Tienda (Carruseles &amp; Destacadas)</span>
+      <span style="text-align:right;">Acciones</span>
+    `;
+    listWrap.appendChild(header);
+
+    filtered.forEach((pen) => {
+      const galleryCount = Array.isArray(pen.gallery_images) ? pen.gallery_images.length : 0;
+      const mediaBadges = `${pen.video_url ? ' · 🎬 Video/GIF' : ''}${galleryCount > 0 ? ` · 🖼️ ${galleryCount}/5` : ''}`;
+      const row = document.createElement('div');
+      row.className = `ps-list-row ${pen.active ? '' : 'inactive'}`;
+      row.innerHTML = `
+        <div class="ps-row-item">
+          <img src="${resolveImgUrl(pen.image_url)}" alt="${pen.brand} ${pen.model}" class="ps-row-thumb">
+          <div class="ps-row-info">
+            <div class="ps-row-title">${pen.brand} ${pen.model}</div>
+            <div class="ps-row-sub">
+              ${pen.edition} · ${pen.color} · Plumín: ${(pen.nib_sizes || []).join(', ')}${mediaBadges}
+              ${pen.active ? '' : ' · <span style="color:#fca5a5;">Pausada</span>'}
+            </div>
+          </div>
+        </div>
+        <div class="ps-row-meta">
+          <span class="ps-price">${formatCLP(pen.price_clp)}</span>
+          <span style="font-size:0.78rem; color:#94a3b8;">Stock: ${pen.stock}</span>
+        </div>
+        <div class="ps-row-placements">
+          ${renderPlacementButtonsHTML(pen)}
+        </div>
+        <div class="ps-row-actions">
+          <button type="button" class="btn btn-sm btn-primary btn-edit-pen" data-id="${pen.id}">Editar</button>
+          <button type="button" class="btn btn-sm btn-outline btn-toggle-pen" data-id="${pen.id}">
+            ${pen.active ? 'Pausar' : 'Activar'}
+          </button>
+        </div>
+      `;
+      listWrap.appendChild(row);
+    });
+
+    bindPenActionEvents(listWrap);
+    return;
+  }
+
+  // Vista Tarjetas
+  listWrap.classList.add('hidden');
+  grid.classList.remove('hidden');
   grid.innerHTML = '';
 
-  allPens.forEach((pen) => {
+  if (filtered.length === 0) {
+    grid.innerHTML = '<div class="ps-order-card" style="grid-column:1/-1;"><p class="text-muted" style="margin:0;">No hay artículos que coincidan con este filtro.</p></div>';
+    return;
+  }
+
+  filtered.forEach((pen) => {
     const card = document.createElement('div');
     card.className = `ps-card ${pen.active ? '' : 'inactive'}`;
     card.innerHTML = `
@@ -114,6 +478,9 @@ function renderPens() {
             <span class="ps-price">${formatCLP(pen.price_clp)}</span>
             <span style="font-size:0.78rem; color:#94a3b8;">Plumín: ${(pen.nib_sizes || []).join(', ')}</span>
           </div>
+          <div class="ps-row-placements" style="margin-bottom: 0.7rem;">
+            ${renderPlacementButtonsHTML(pen)}
+          </div>
           <div class="ps-actions">
             <button type="button" class="btn btn-sm btn-primary btn-edit-pen" data-id="${pen.id}" style="flex:1;">Editar</button>
             <button type="button" class="btn btn-sm btn-outline btn-toggle-pen" data-id="${pen.id}">
@@ -126,27 +493,148 @@ function renderPens() {
     grid.appendChild(card);
   });
 
-  grid.querySelectorAll('.btn-edit-pen').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const pen = allPens.find((p) => p.id === btn.dataset.id);
-      if (pen) openModal(pen);
+  bindPenActionEvents(grid);
+}
+
+const FULFILLMENT_LABELS = {
+  pending: '⏳ Por preparar',
+  packing: '📦 Empaquetando',
+  shipped: '🚚 Enviado',
+  delivered: '✅ Entregado',
+};
+
+function updateOrderCounts() {
+  const activeOrders = allOrders.filter((o) => !o.archived);
+  const setC = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setC('order-count-active', activeOrders.length);
+  setC('order-count-pending', activeOrders.filter((o) => (o.fulfillment_status || 'pending') === 'pending').length);
+  setC('order-count-packing', activeOrders.filter((o) => o.fulfillment_status === 'packing').length);
+  setC('order-count-shipped', activeOrders.filter((o) => o.fulfillment_status === 'shipped').length);
+  setC('order-count-delivered', activeOrders.filter((o) => o.fulfillment_status === 'delivered').length);
+  setC('order-count-archived', allOrders.filter((o) => Boolean(o.archived)).length);
+}
+
+async function updateOrder(orderId, patch, successMsg, triggerBtn) {
+  if (triggerBtn) triggerBtn.disabled = true;
+  try {
+    const headers = await getAuthHeaders();
+    const res = await fetch(PENSTORE_ADMIN_API, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        action: 'update_order',
+        id: orderId,
+        ...patch,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Error actualizando pedido');
+
+    const idx = allOrders.findIndex((o) => o.id === orderId);
+    if (idx >= 0 && data.order) allOrders[idx] = data.order;
+    renderOrders();
+    if (successMsg) showToast(successMsg);
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
+}
+
+function renderOrders() {
+  updateOrderCounts();
+  const list = document.getElementById('orders-list');
+  const filtered = allOrders.filter((o) => {
+    const isArchived = Boolean(o.archived);
+    const fStatus = o.fulfillment_status || 'pending';
+    if (currentOrderFilter === 'archived') return isArchived;
+    if (isArchived) return false;
+    if (currentOrderFilter === 'active') return true;
+    return fStatus === currentOrderFilter;
+  });
+
+  if (filtered.length === 0) {
+    const msg =
+      currentOrderFilter === 'archived'
+        ? 'No hay pedidos en el historial / archivados.'
+        : 'No hay pedidos en esta sección.';
+    list.innerHTML = `<div class="ps-order-card"><p class="text-muted" style="margin:0;">${msg}</p></div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((o) => {
+      const fStatus = o.fulfillment_status || 'pending';
+      const fLabel = FULFILLMENT_LABELS[fStatus] || fStatus;
+      const mpStatus = String(o.status || 'pending').toUpperCase();
+      const dateStr = o.created_at ? new Date(o.created_at).toLocaleString('es-CL') : '';
+
+      return `
+      <div class="ps-order-card" style="${o.archived ? 'opacity:0.78;' : ''}">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+          <div>
+            <strong>${o.external_reference} · ${o.customer_name || 'Sin nombre'}</strong>
+            ${dateStr ? `<span style="font-size:0.76rem; color:#64748b; margin-left:0.5rem;">${dateStr}</span>` : ''}
+          </div>
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+            <span class="ps-pill">${fLabel}</span>
+            <span class="ps-pill ps-pill-gold">Pago MP: ${mpStatus} · ${formatCLP(o.total_clp)}</span>
+          </div>
+        </div>
+        <p style="font-size:0.85rem; color:#94a3b8; margin:0.45rem 0;">
+          Tel: ${o.customer_phone || '—'} · Email: ${o.customer_email || '—'}<br>
+          Envío: ${o.shipping_method || '—'} — ${o.shipping_address || ''}, ${o.shipping_city || ''}
+        </p>
+        <div style="font-size:0.85rem; color:#e2e8f0; margin-bottom:0.75rem;">
+          ${(o.items || []).map((i) => `• ${i.qty}x ${i.brand} ${i.model} (${i.edition}) [${i.nib}]`).join('<br>')}
+        </div>
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:0.5rem; padding-top:0.65rem; border-top:1px solid rgba(255,255,255,0.08);">
+          <div style="display:flex; flex-wrap:wrap; gap:0.4rem;">
+            <button type="button" class="ps-place-btn btn-order-status ${fStatus === 'packing' ? 'active-feat-new' : ''}" data-id="${o.id}" data-status="packing">📦 Empaquetando</button>
+            <button type="button" class="ps-place-btn btn-order-status ${fStatus === 'shipped' ? 'active-secondary' : ''}" data-id="${o.id}" data-status="shipped">🚚 Enviado</button>
+            <button type="button" class="ps-place-btn btn-order-status ${fStatus === 'delivered' ? 'active-primary' : ''}" data-id="${o.id}" data-status="delivered">✅ Entregado</button>
+          </div>
+          <div>
+            ${
+              o.archived
+                ? `<button type="button" class="btn btn-sm btn-outline btn-order-archive" data-id="${o.id}" data-archive="false">↩ Restaurar a activos</button>`
+                : `<button type="button" class="btn btn-sm btn-outline btn-order-archive" data-id="${o.id}" data-archive="true" style="color:#fca5a5; border-color:rgba(239,68,68,0.35);">🗑️ Quitar de lista (al Historial)</button>`
+            }
+          </div>
+        </div>
+      </div>
+    `;
+    })
+    .join('');
+
+  list.querySelectorAll('.btn-order-status').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const orderId = btn.dataset.id;
+      const nextStatus = btn.dataset.status;
+      await updateOrder(
+        orderId,
+        { fulfillment_status: nextStatus },
+        `Pedido actualizado a ${FULFILLMENT_LABELS[nextStatus] || nextStatus} ✓`,
+        btn
+      );
     });
   });
 
-  grid.querySelectorAll('.btn-toggle-pen').forEach((btn) => {
+  list.querySelectorAll('.btn-order-archive').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const pen = allPens.find((p) => p.id === btn.dataset.id);
-      if (!pen) return;
-      const headers = await getAuthHeaders();
-      await fetch(PENSTORE_ADMIN_API, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          action: 'upsert_pen',
-          pen: { ...pen, active: !pen.active },
-        }),
-      });
-      await loadPens();
+      const orderId = btn.dataset.id;
+      const archive = btn.dataset.archive === 'true';
+      await updateOrder(
+        orderId,
+        { archived: archive },
+        archive
+          ? 'Pedido quitado de la lista y guardado en el Historial 🗄️'
+          : 'Pedido restaurado a la lista activa ✓',
+        btn
+      );
     });
   });
 }
@@ -158,34 +646,172 @@ async function loadOrders() {
     const headers = await getAuthHeaders();
     const res = await fetch(`${PENSTORE_ADMIN_API}?resource=orders`, { headers });
     const data = await res.json();
-    const orders = data.orders || [];
-
-    if (orders.length === 0) {
-      list.innerHTML = '<div class="ps-order-card"><p class="text-muted">Aún no hay pedidos registrados en Mercado Pago.</p></div>';
-      return;
-    }
-
-    list.innerHTML = orders
-      .map(
-        (o) => `
-      <div class="ps-order-card">
-        <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem;">
-          <strong>${o.external_reference} · ${o.customer_name}</strong>
-          <span class="ps-pill ps-pill-gold">${o.status.toUpperCase()} · ${formatCLP(o.total_clp)}</span>
-        </div>
-        <p style="font-size:0.85rem; color:#94a3b8; margin:0.4rem 0;">
-          Tel: ${o.customer_phone} · Email: ${o.customer_email}<br>
-          Envío: ${o.shipping_method} — ${o.shipping_address || ''}, ${o.shipping_city || ''}
-        </p>
-        <div style="font-size:0.85rem; color:#e2e8f0;">
-          ${(o.items || []).map((i) => `• ${i.qty}x ${i.brand} ${i.model} (${i.edition}) [${i.nib}]`).join('<br>')}
-        </div>
-      </div>
-    `
-      )
-      .join('');
+    if (!res.ok) throw new Error(data.error || 'Error cargando pedidos');
+    allOrders = data.orders || [];
+    renderOrders();
   } catch (err) {
     list.innerHTML = `<p style="color:#fca5a5;">${err.message}</p>`;
+  }
+}
+
+async function compressImageToWebPBlob(file, maxDimension = 1080, quality = 0.82) {
+  return new Promise((resolve) => {
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      try {
+        let { width, height } = img;
+        if (width > maxDimension || height > maxDimension) {
+          if (width > height) {
+            height = Math.round((height * maxDimension) / width);
+            width = maxDimension;
+          } else {
+            width = Math.round((width * maxDimension) / height);
+            height = maxDimension;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        canvas.toBlob(
+          (blob) => {
+            if (blob && blob.size > 0) {
+              resolve({ blob, contentType: 'image/webp', ext: 'webp' });
+            } else {
+              canvas.toBlob(
+                (jpgBlob) => resolve({ blob: jpgBlob || file, contentType: 'image/jpeg', ext: 'jpg' }),
+                'image/jpeg',
+                0.85
+              );
+            }
+          },
+          'image/webp',
+          quality
+        );
+      } catch {
+        resolve({ blob: file, contentType: file.type || 'image/jpeg', ext: 'jpg' });
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve({ blob: file, contentType: file.type || 'image/jpeg', ext: 'jpg' });
+    };
+    img.src = objUrl;
+  });
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function uploadMediaBlobToPenStore(blob, fileName, contentType) {
+  const base64 = await blobToBase64(blob);
+  const headers = await getAuthHeaders();
+  const res = await fetch(PENSTORE_ADMIN_API, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      action: 'upload_media',
+      fileName,
+      contentType,
+      base64,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.publicUrl) {
+    throw new Error(data.error || 'Error subiendo archivo');
+  }
+  return data.publicUrl;
+}
+
+function renderGalleryThumbs() {
+  const wrap = document.getElementById('f-gallery-thumbs');
+  const countEl = document.getElementById('f-gallery-count');
+  if (countEl) countEl.textContent = editingGalleryImages.length;
+  if (!wrap) return;
+
+  wrap.innerHTML = '';
+  editingGalleryImages.forEach((url, idx) => {
+    const card = document.createElement('div');
+    card.className = 'ps-gallery-thumb';
+    card.innerHTML = `
+      <img src="${resolveImgUrl(url)}" alt="Foto ${idx + 1}">
+      <div class="ps-gallery-thumb-bar">
+        <span>#${idx + 1}</span>
+        <div>
+          <button type="button" class="ps-gallery-mini-btn btn-gal-left" data-idx="${idx}" title="Mover izquierda">←</button>
+          <button type="button" class="ps-gallery-mini-btn btn-gal-right" data-idx="${idx}" title="Mover derecha">→</button>
+          <button type="button" class="ps-gallery-mini-btn btn-gal-del" data-idx="${idx}" title="Quitar" style="color:#fca5a5;">✕</button>
+        </div>
+      </div>
+    `;
+    wrap.appendChild(card);
+  });
+
+  wrap.querySelectorAll('.btn-gal-left').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.idx);
+      if (i <= 0) return;
+      const tmp = editingGalleryImages[i - 1];
+      editingGalleryImages[i - 1] = editingGalleryImages[i];
+      editingGalleryImages[i] = tmp;
+      renderGalleryThumbs();
+    });
+  });
+
+  wrap.querySelectorAll('.btn-gal-right').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.idx);
+      if (i >= editingGalleryImages.length - 1) return;
+      const tmp = editingGalleryImages[i + 1];
+      editingGalleryImages[i + 1] = editingGalleryImages[i];
+      editingGalleryImages[i] = tmp;
+      renderGalleryThumbs();
+    });
+  });
+
+  wrap.querySelectorAll('.btn-gal-del').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.idx);
+      editingGalleryImages.splice(i, 1);
+      renderGalleryThumbs();
+    });
+  });
+}
+
+function syncModalConditionControls() {
+  const condition = document.getElementById('f-condition').value;
+  const isNew = condition === 'new';
+
+  const secondaryWrap = document.getElementById('f-show-secondary-wrap');
+  const secondaryCheck = document.getElementById('f-show-secondary');
+  if (secondaryWrap && secondaryCheck) {
+    secondaryWrap.style.display = isNew ? 'flex' : 'none';
+    if (!isNew) secondaryCheck.checked = false;
+  }
+
+  const featSelect = document.getElementById('f-featured-section');
+  if (featSelect) {
+    const optNew = featSelect.querySelector('option[value="new"]');
+    const optUsed = featSelect.querySelector('option[value="used"]');
+    if (optNew) {
+      optNew.hidden = !isNew;
+      optNew.disabled = !isNew;
+    }
+    if (optUsed) {
+      optUsed.hidden = isNew;
+      optUsed.disabled = isNew;
+    }
+    if (isNew && featSelect.value === 'used') featSelect.value = '';
+    if (!isNew && featSelect.value === 'new') featSelect.value = '';
   }
 }
 
@@ -196,6 +822,13 @@ function setupModal() {
   const btnClose = document.getElementById('close-pen-modal');
   const btnDelete = document.getElementById('btn-delete-pen');
   const fileInput = document.getElementById('f-image-file');
+  const videoInput = document.getElementById('f-video-file');
+  const galleryInput = document.getElementById('f-gallery-files');
+  const conditionSelect = document.getElementById('f-condition');
+
+  if (conditionSelect) {
+    conditionSelect.addEventListener('change', syncModalConditionControls);
+  }
 
   btnNew.addEventListener('click', () => openModal(null));
   btnClose.addEventListener('click', () => modal.classList.add('hidden'));
@@ -203,33 +836,77 @@ function setupModal() {
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
+    const statusEl = document.getElementById('f-image-status');
+    try {
+      if (statusEl) statusEl.textContent = 'Optimizando a WebP...';
+      const { blob, contentType, ext } = await compressImageToWebPBlob(file);
+      const origKB = Math.round(file.size / 1024);
+      const newKB = Math.round(blob.size / 1024);
+      if (statusEl) statusEl.textContent = `Subiendo (${origKB} KB → ${newKB} KB)...`;
+      const baseName = file.name.replace(/\.[^.]+$/, '') + '.' + ext;
+      const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
+      document.getElementById('f-image').value = publicUrl;
+      if (statusEl) statusEl.textContent = `✓ Lista: ${origKB} KB → ${newKB} KB (WebP)`;
+    } catch (e) {
+      if (statusEl) statusEl.textContent = '';
+      alert(e.message);
+    }
+  });
+
+  if (videoInput) {
+    videoInput.addEventListener('change', async () => {
+      const file = videoInput.files?.[0];
+      if (!file) return;
+      const statusEl = document.getElementById('f-video-status');
       try {
-        const base64 = String(reader.result).split(',')[1];
-        const headers = await getAuthHeaders();
-        const res = await fetch(PENSTORE_ADMIN_API, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            action: 'upload_media',
-            fileName: file.name,
-            contentType: file.type,
-            base64,
-          }),
-        });
-        const data = await res.json();
-        if (res.ok && data.publicUrl) {
-          document.getElementById('f-image').value = data.publicUrl;
-        } else {
-          alert(data.error || 'Error subiendo imagen');
-        }
+        const mb = (file.size / (1024 * 1024)).toFixed(1);
+        if (statusEl) statusEl.textContent = `Subiendo ${file.name} (${mb} MB)...`;
+        const publicUrl = await uploadMediaBlobToPenStore(file, file.name, file.type || 'video/mp4');
+        document.getElementById('f-video').value = publicUrl;
+        if (statusEl) statusEl.textContent = `✓ Video/GIF subido (${mb} MB)`;
       } catch (e) {
+        if (statusEl) statusEl.textContent = '';
         alert(e.message);
       }
-    };
-    reader.readAsDataURL(file);
-  });
+    });
+  }
+
+  if (galleryInput) {
+    galleryInput.addEventListener('change', async () => {
+      const files = Array.from(galleryInput.files || []);
+      if (files.length === 0) return;
+      const statusEl = document.getElementById('f-gallery-status');
+      const remaining = LIMIT_GALLERY - editingGalleryImages.length;
+      if (remaining <= 0) {
+        showToast(`⚠️ Máximo ${LIMIT_GALLERY} fotos en el carrusel interno del producto.`);
+        galleryInput.value = '';
+        return;
+      }
+      const batch = files.slice(0, remaining);
+      if (files.length > remaining) {
+        showToast(`Solo se agregaron ${remaining} foto(s) para respetar el máximo de ${LIMIT_GALLERY}.`);
+      }
+
+      for (let i = 0; i < batch.length; i++) {
+        const f = batch[i];
+        try {
+          if (statusEl) statusEl.textContent = `Optimizando foto ${i + 1} de ${batch.length} a WebP...`;
+          const { blob, contentType, ext } = await compressImageToWebPBlob(f);
+          const origKB = Math.round(f.size / 1024);
+          const newKB = Math.round(blob.size / 1024);
+          if (statusEl) statusEl.textContent = `Subiendo foto ${i + 1} (${origKB} KB → ${newKB} KB)...`;
+          const baseName = f.name.replace(/\.[^.]+$/, '') + '.' + ext;
+          const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
+          editingGalleryImages.push(publicUrl);
+          renderGalleryThumbs();
+        } catch (err) {
+          alert(`Error subiendo ${f.name}: ${err.message}`);
+        }
+      }
+      if (statusEl) statusEl.textContent = `✓ ${batch.length} foto(s) optimizadas y subidas`;
+      galleryInput.value = '';
+    });
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -238,6 +915,12 @@ function setupModal() {
       .value.split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+
+    const conditionVal = document.getElementById('f-condition').value;
+    const isNewCond = conditionVal === 'new';
+    let featSecVal = document.getElementById('f-featured-section').value || null;
+    if (isNewCond && featSecVal === 'used') featSecVal = null;
+    if (!isNewCond && featSecVal === 'new') featSecVal = null;
 
     const pen = {
       id: document.getElementById('f-id').value.trim(),
@@ -250,7 +933,7 @@ function setupModal() {
       nib_sizes: nibs.length > 0 ? nibs : ['F'],
       default_nib: nibs[0] || 'F',
       category: document.getElementById('f-category').value,
-      condition: document.getElementById('f-condition').value,
+      condition: conditionVal,
       condition_label: document.getElementById('f-condition-label').value.trim(),
       year: document.getElementById('f-year').value.trim(),
       filling_system: document.getElementById('f-filling').value.trim(),
@@ -258,11 +941,21 @@ function setupModal() {
       weight_grams: Number(document.getElementById('f-weight').value) || null,
       image_url: document.getElementById('f-image').value.trim(),
       video_url: document.getElementById('f-video').value.trim() || null,
+      gallery_images: editingGalleryImages.slice(0, LIMIT_GALLERY),
       tagline: document.getElementById('f-tagline').value.trim(),
       description: document.getElementById('f-description').value.trim(),
       active: document.getElementById('f-active').checked,
-      featured: document.getElementById('f-featured').checked,
+      show_primary_carousel: document.getElementById('f-show-primary').checked,
+      show_secondary_carousel: isNewCond ? document.getElementById('f-show-secondary').checked : false,
+      featured_section: featSecVal,
+      featured: featSecVal !== null,
     };
+
+    const limitError = validatePlacementLimits(pen, editingPenId || pen.id);
+    if (limitError) {
+      alert(limitError);
+      return;
+    }
 
     const headers = await getAuthHeaders();
     const res = await fetch(PENSTORE_ADMIN_API, {
@@ -276,6 +969,7 @@ function setupModal() {
       return;
     }
     modal.classList.add('hidden');
+    showToast(`${pen.brand} ${pen.model} guardada ✓`);
     await loadPens();
   });
 
@@ -299,6 +993,7 @@ function openModal(pen) {
   const idInput = document.getElementById('f-id');
 
   editingPenId = pen ? pen.id : null;
+  editingGalleryImages = Array.isArray(pen?.gallery_images) ? [...pen.gallery_images] : [];
   title.textContent = pen ? `Editar: ${pen.brand} ${pen.model}` : 'Nueva Pluma';
   btnDelete.style.display = pen ? 'inline-flex' : 'none';
   idInput.readOnly = Boolean(pen);
@@ -323,7 +1018,18 @@ function openModal(pen) {
   document.getElementById('f-tagline').value = pen?.tagline || '';
   document.getElementById('f-description').value = pen?.description || '';
   document.getElementById('f-active').checked = pen ? Boolean(pen.active) : true;
-  document.getElementById('f-featured').checked = pen ? Boolean(pen.featured) : false;
+  document.getElementById('f-show-primary').checked = Boolean(pen?.show_primary_carousel);
+  document.getElementById('f-show-secondary').checked = Boolean(pen?.show_secondary_carousel);
+  document.getElementById('f-featured-section').value = pen?.featured_section || '';
 
+  const imgStatus = document.getElementById('f-image-status');
+  const vidStatus = document.getElementById('f-video-status');
+  const galStatus = document.getElementById('f-gallery-status');
+  if (imgStatus) imgStatus.textContent = '';
+  if (vidStatus) vidStatus.textContent = '';
+  if (galStatus) galStatus.textContent = '';
+
+  syncModalConditionControls();
+  renderGalleryThumbs();
   modal.classList.remove('hidden');
 }
