@@ -616,13 +616,34 @@
     });
   }
 
-  async function autoMigrateLocalMediaToCloud() {
+  function patchPostMediaSafely(postId, archIndex, archId, patchFields) {
     try {
-      const all = getAllPosts();
-      let modified = false;
+      const freshAll = getAllPosts();
+      const targetPost = freshAll.find(p => p && p.id === postId);
+      if (!targetPost || !Array.isArray(targetPost.archivos)) return false;
+      const targetArch = archId
+        ? targetPost.archivos.find(a => a && a.id === archId)
+        : targetPost.archivos[archIndex];
+      if (!targetArch) return false;
+      Object.assign(targetArch, patchFields);
+      targetPost.modificadoFecha = Date.now();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(freshAll.map(sanitizePostForLocalStorage)));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  let autoMigrateRunning = false;
+  async function autoMigrateLocalMediaToCloud() {
+    if (autoMigrateRunning) return;
+    autoMigrateRunning = true;
+    try {
+      const snapshot = getAllPosts();
+      let modifiedAny = false;
       const targetLocal = calendarState.currentLocalId || 'tencha';
-      for (let p = 0; p < all.length; p++) {
-        const post = all[p];
+      for (let p = 0; p < snapshot.length; p++) {
+        const post = snapshot[p];
         if (!post.archivos || !Array.isArray(post.archivos)) continue;
         for (let a = 0; a < post.archivos.length; a++) {
           const arch = post.archivos[a];
@@ -634,9 +655,9 @@
                 const b = dataURLToBlob(arch.thumb);
                 if (b) {
                   const cloudImg = await uploadMediaFileToCloud(b, post.localId || targetLocal, post.id, 'foto.webp', 'image/webp');
-                  arch.thumb = cloudImg;
-                  arch.url = cloudImg;
-                  modified = true;
+                  if (patchPostMediaSafely(post.id, a, arch.id, { thumb: cloudImg, url: cloudImg })) {
+                    modifiedAny = true;
+                  }
                 }
               } catch (eThumb) {
                 console.warn('Migración de miniatura local omitida:', eThumb);
@@ -646,20 +667,18 @@
 
           // VIDEOS (Reels)
           if (arch.tipo === 'video') {
-            // 1. Minutatura/póster si es base64
             if (arch.thumb && arch.thumb.startsWith('data:image/')) {
               try {
                 const b = dataURLToBlob(arch.thumb);
                 if (b) {
                   const cloudPoster = await uploadMediaFileToCloud(b, post.localId || targetLocal, post.id, 'video_poster.webp', 'image/webp');
-                  arch.thumb = cloudPoster;
-                  modified = true;
+                  if (patchPostMediaSafely(post.id, a, arch.id, { thumb: cloudPoster })) {
+                    modifiedAny = true;
+                  }
                 }
               } catch (_) {}
             }
 
-            // 2. Comprobar si arch.url es un archivo de video real (.mp4, .mov, .webm)
-            // Si arch.url apunta a .webp o .jpg o está vacío o es blob: local
             const isRealVideoUrl = arch.url && (
               arch.url.endsWith('.mp4') || 
               arch.url.endsWith('.mov') || 
@@ -676,12 +695,13 @@
                   let vidName = arch.name || 'video.mp4';
                   if (!/\.(mp4|mov|webm)$/i.test(vidName)) vidName += '.mp4';
                   const cloudVid = await uploadMediaFileToCloud(fileBlob, post.localId || targetLocal, post.id, vidName, fileBlob.type || 'video/mp4');
-                  arch.url = cloudVid;
-                  modified = true;
+                  if (patchPostMediaSafely(post.id, a, arch.id, { url: cloudVid })) {
+                    modifiedAny = true;
+                  }
                 } else if (arch.url && (arch.url.endsWith('.webp') || arch.url.endsWith('.jpg'))) {
-                  // Limpiar para que el reproductor no intente reproducir una imagen como video
-                  arch.url = '';
-                  modified = true;
+                  if (patchPostMediaSafely(post.id, a, arch.id, { url: '' })) {
+                    modifiedAny = true;
+                  }
                 }
               } catch (eVid) {
                 console.warn('Migración de video IndexedDB omitida:', eVid);
@@ -690,12 +710,14 @@
           }
         }
       }
-      if (modified) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-        await pushCalendarToCloud();
+      if (modifiedAny) {
+        await syncCalendarCloud('push', true);
         renderCalendar();
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      autoMigrateRunning = false;
+    }
   }
 
   function updateSyncButtonUI(syncing) {
@@ -3358,12 +3380,12 @@
     try {
       const client = getSupabaseClient();
       if (!client || !client.storage) return;
-      const all = getAllPosts();
+      const snapshot = getAllPosts();
       let modified = false;
       const MAX_CLOUD_VIDEO_BYTES = 12 * 1024 * 1024; // > 12 MB
 
-      for (let p = 0; p < all.length; p++) {
-        const post = all[p];
+      for (let p = 0; p < snapshot.length; p++) {
+        const post = snapshot[p];
         if (!post.archivos || !Array.isArray(post.archivos)) continue;
         for (let a = 0; a < post.archivos.length; a++) {
           const arch = post.archivos[a];
@@ -3392,9 +3414,10 @@
                 await client.storage.from('media').remove([oldStoragePath]).catch(() => {});
               }
 
-              arch.url = newUrl;
-              arch.size = optBlob.size;
-              modified = true;
+              // Re-leer la lista fresca para no pisar posts creados o editados mientras se comprimía
+              if (patchPostMediaSafely(post.id, a, arch.id, { url: newUrl, size: optBlob.size })) {
+                modified = true;
+              }
             } catch (eOpt) {
               console.warn('No se pudo optimizar video en nube:', eOpt);
             }
@@ -3403,8 +3426,7 @@
       }
 
       if (modified) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(all.map(sanitizePostForLocalStorage)));
-        await pushCalendarToCloud();
+        await syncCalendarCloud('push', true);
         renderCalendar();
         showCalendarToast('✓ Videos antiguos optimizados para ahorrar espacio en Supabase', 'success');
       }
