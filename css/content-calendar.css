@@ -1079,6 +1079,7 @@
 .ig-media-box.aspect-reel {
   aspect-ratio: 9 / 16;
   max-height: 520px;
+  background: #000;
 }
 
 .ig-media-img {
@@ -1091,7 +1092,8 @@
 .ig-media-video {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  background: #000;
   display: block;
 }
 
@@ -1295,10 +1297,18 @@
   height: 100%;
 }
 
-.ig-carousel-slide img, .ig-carousel-slide video {
+.ig-carousel-slide img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
+}
+
+.ig-carousel-slide video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
   display: block;
 }
 

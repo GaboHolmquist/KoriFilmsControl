@@ -791,6 +791,7 @@
     // 1. Enviar posts a la nube mediante fragmentos seguros (<2000 chars por fila para respetar Postgres B-Tree)
     const postsPayload = {
       timestamp: Date.now(),
+      deletedIds: getDeletedPostIds(),
       posts: sanitizedPosts
     };
     const jsonStr = JSON.stringify(postsPayload);
@@ -936,6 +937,9 @@
             if (complete) {
               try {
                 const parsed = JSON.parse(fullJson);
+                if (parsed && Array.isArray(parsed.deletedIds)) {
+                  parsed.deletedIds.forEach(markPostAsDeleted);
+                }
                 if (parsed && Array.isArray(parsed.posts) && parsed.posts.length > 0) {
                   cloudPosts = parsed.posts;
                   break;
@@ -2387,23 +2391,27 @@
           const newObjectUrl = URL.createObjectURL(file);
           mediaBlobUrlCache.set(newMediaId, newObjectUrl);
           startVideoPlayback(newObjectUrl);
-          showCalendarToast('⏳ Subiendo video a la nube para sincronizar en todos tus dispositivos...', 'info');
+          showCalendarToast('⏳ Optimizando y subiendo video a la nube...', 'info');
 
           try {
+            const { blob: uploadBlob, mimeType: uploadMime, compressed } = await compressVideoForWeb(file);
+            const ext = compressed ? (uploadMime.includes('mp4') ? 'mp4' : 'webm') : (file.name.split('.').pop() || 'mp4');
+            const uploadName = compressed ? file.name.replace(/\.[^.]+$/, '') + `_opt.${ext}` : file.name;
             const cloudVidUrl = await uploadMediaFileToCloud(
-              file,
+              uploadBlob,
               post.localId || calendarState.currentLocalId,
               post.id,
-              file.name,
-              file.type || 'video/mp4'
+              uploadName,
+              uploadMime
             );
             vid.id = newMediaId;
             vid.url = cloudVidUrl;
+            vid.size = uploadBlob.size || file.size;
             vid.hasBlob = true;
             vid.name = file.name;
             savePost(post);
             startVideoPlayback(cloudVidUrl);
-            showCalendarToast('✓ Video guardado en la nube con éxito', 'success');
+            showCalendarToast('✓ Video optimizado y guardado en la nube con éxito', 'success');
           } catch (errUp) {
             console.warn('Error subiendo video a la nube, guardando respaldo local:', errUp);
             saveMediaBlob(newMediaId, file, { tipo: 'video', poster: posterSrc, name: file.name }).catch(() => {});
@@ -2677,19 +2685,23 @@
           savePost(post);
           renderCalendar();
           openInstagramPreview(postId);
-          showCalendarToast('⏳ Subiendo video a la nube...', 'info');
+          showCalendarToast('⏳ Optimizando y subiendo video a la nube...', 'info');
 
           try {
+            const { blob: uploadBlob, mimeType: uploadMime, compressed } = await compressVideoForWeb(file);
+            const ext = compressed ? (uploadMime.includes('mp4') ? 'mp4' : 'webm') : (file.name.split('.').pop() || 'mp4');
+            const uploadName = compressed ? file.name.replace(/\.[^.]+$/, '') + `_opt.${ext}` : file.name;
             const cloudVidUrl = await uploadMediaFileToCloud(
-              file,
+              uploadBlob,
               post.localId || calendarState.currentLocalId,
               post.id,
-              file.name,
-              file.type || 'video/mp4'
+              uploadName,
+              uploadMime
             );
             vid.url = cloudVidUrl;
+            vid.size = uploadBlob.size || file.size;
             savePost(post);
-            showCalendarToast('✓ Video guardado en la nube con éxito', 'success');
+            showCalendarToast('✓ Video optimizado y guardado en la nube con éxito', 'success');
           } catch (errUp) {
             console.warn('Error subiendo video a la nube:', errUp);
             saveMediaBlob(newMediaId, file, { tipo: 'video', name: file.name }).catch(() => {});
@@ -3175,6 +3187,233 @@
     });
   }
 
+  // Comprimir video pesado en el navegador (Canvas + MediaRecorder con audio) para respetar tope de 50 MB y ahorrar espacio
+  async function compressVideoForWeb(fileOrBlob, onProgress) {
+    const MAX_NO_COMPRESS = 8 * 1024 * 1024; // 8 MB
+    if (!fileOrBlob || fileOrBlob.size <= MAX_NO_COMPRESS) {
+      return { blob: fileOrBlob, mimeType: fileOrBlob?.type || 'video/mp4', compressed: false };
+    }
+
+    if (typeof MediaRecorder === 'undefined') {
+      return { blob: fileOrBlob, mimeType: fileOrBlob.type || 'video/mp4', compressed: false };
+    }
+
+    const mimeCandidates = [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+      'video/mp4',
+      'video/webm;codecs=vp8,opus',
+      'video/webm'
+    ];
+    const selectedMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+    if (!selectedMime) {
+      return { blob: fileOrBlob, mimeType: fileOrBlob.type || 'video/mp4', compressed: false };
+    }
+
+    return new Promise((resolve) => {
+      const objUrl = URL.createObjectURL(fileOrBlob);
+      const video = document.createElement('video');
+      video.src = objUrl;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.crossOrigin = 'anonymous';
+      video.style.position = 'fixed';
+      video.style.left = '-9999px';
+      video.style.top = '-9999px';
+      video.style.width = '1px';
+      video.style.height = '1px';
+      document.body.appendChild(video);
+
+      let audioCtx = null;
+      let recorder = null;
+      let rafId = null;
+      let finished = false;
+
+      const cleanup = () => {
+        if (rafId) cancelAnimationFrame(rafId);
+        try { video.pause(); } catch (_) {}
+        try { video.remove(); } catch (_) {}
+        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        if (audioCtx) {
+          try { audioCtx.close(); } catch (_) {}
+        }
+      };
+
+      const failFallback = () => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        resolve({ blob: fileOrBlob, mimeType: fileOrBlob.type || 'video/mp4', compressed: false });
+      };
+
+      // Timeout de seguridad (máximo 120s)
+      const safetyTimer = setTimeout(failFallback, 120000);
+
+      video.onerror = () => {
+        clearTimeout(safetyTimer);
+        failFallback();
+      };
+
+      video.onloadedmetadata = async () => {
+        try {
+          const srcW = video.videoWidth || 720;
+          const srcH = video.videoHeight || 1280;
+          const maxShort = 540;
+          let outW = srcW;
+          let outH = srcH;
+          if (Math.min(srcW, srcH) > maxShort) {
+            const scale = maxShort / Math.min(srcW, srcH);
+            outW = Math.round(srcW * scale);
+            outH = Math.round(srcH * scale);
+          }
+          // Asegurar dimensiones pares para códecs H.264 / VP8
+          outW = outW % 2 === 0 ? outW : outW - 1;
+          outH = outH % 2 === 0 ? outH : outH - 1;
+
+          const canvas = document.createElement('canvas');
+          canvas.width = outW;
+          canvas.height = outH;
+          const ctx = canvas.getContext('2d');
+
+          if (typeof canvas.captureStream !== 'function') {
+            clearTimeout(safetyTimer);
+            failFallback();
+            return;
+          }
+
+          const canvasStream = canvas.captureStream(24);
+          const combinedTracks = [...canvasStream.getVideoTracks()];
+
+          // Capturar pista de audio sin reproducirla por los parlantes
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              audioCtx = new AudioCtx();
+              const source = audioCtx.createMediaElementSource(video);
+              const dest = audioCtx.createMediaStreamDestination();
+              source.connect(dest);
+              dest.stream.getAudioTracks().forEach((t) => combinedTracks.push(t));
+            }
+          } catch (_) {}
+
+          const finalStream = new MediaStream(combinedTracks);
+          const chunks = [];
+          recorder = new MediaRecorder(finalStream, {
+            mimeType: selectedMime,
+            videoBitsPerSecond: 1100000,
+            audioBitsPerSecond: 96000
+          });
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+          };
+
+          recorder.onstop = () => {
+            clearTimeout(safetyTimer);
+            if (finished) return;
+            finished = true;
+            const cleanMime = selectedMime.split(';')[0];
+            const outBlob = new Blob(chunks, { type: cleanMime });
+            cleanup();
+            if (outBlob.size > 0 && outBlob.size < fileOrBlob.size) {
+              resolve({ blob: outBlob, mimeType: cleanMime, compressed: true });
+            } else {
+              resolve({ blob: fileOrBlob, mimeType: fileOrBlob.type || 'video/mp4', compressed: false });
+            }
+          };
+
+          const drawFrame = () => {
+            if (finished || video.paused || video.ended) return;
+            ctx.drawImage(video, 0, 0, outW, outH);
+            if (onProgress && video.duration > 0) {
+              const pct = Math.min(99, Math.round((video.currentTime / video.duration) * 100));
+              onProgress(`Optimizando video (${pct}%)...`);
+            }
+            rafId = requestAnimationFrame(drawFrame);
+          };
+
+          video.onended = () => {
+            if (recorder && recorder.state !== 'inactive') {
+              recorder.stop();
+            }
+          };
+
+          recorder.start(500);
+          if (audioCtx && audioCtx.state === 'suspended') {
+            await audioCtx.resume().catch(() => {});
+          }
+          await video.play();
+          drawFrame();
+        } catch (err) {
+          clearTimeout(safetyTimer);
+          failFallback();
+        }
+      };
+    });
+  }
+
+  let heavyVideoOptRunning = false;
+  async function autoOptimizeHeavyCloudVideos() {
+    if (heavyVideoOptRunning || calendarState.userRole !== 'superadmin') return;
+    heavyVideoOptRunning = true;
+    try {
+      const client = getSupabaseClient();
+      if (!client || !client.storage) return;
+      const all = getAllPosts();
+      let modified = false;
+      const MAX_CLOUD_VIDEO_BYTES = 12 * 1024 * 1024; // > 12 MB
+
+      for (let p = 0; p < all.length; p++) {
+        const post = all[p];
+        if (!post.archivos || !Array.isArray(post.archivos)) continue;
+        for (let a = 0; a < post.archivos.length; a++) {
+          const arch = post.archivos[a];
+          if (
+            arch.tipo === 'video' &&
+            arch.url &&
+            arch.url.startsWith(`${CLOUD_API_URL}/storage/v1/object/public/media/`) &&
+            !arch.url.includes('_opt.') &&
+            Number(arch.size || 0) > MAX_CLOUD_VIDEO_BYTES
+          ) {
+            try {
+              const resp = await fetch(arch.url);
+              if (!resp.ok) continue;
+              const origBlob = await resp.blob();
+              const { blob: optBlob, mimeType, compressed } = await compressVideoForWeb(origBlob);
+              if (!compressed || optBlob.size >= origBlob.size) continue;
+
+              const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+              const baseName = (arch.name || 'video').replace(/\.[^.]+$/, '') + `_opt.${ext}`;
+              const newUrl = await uploadMediaFileToCloud(optBlob, post.localId || 'tencha', post.id, baseName, mimeType);
+
+              // Eliminar el archivo pesado anterior de Supabase Storage para liberar espacio
+              const prefix = `${CLOUD_API_URL}/storage/v1/object/public/media/`;
+              const oldStoragePath = arch.url.substring(prefix.length);
+              if (oldStoragePath && newUrl !== arch.url) {
+                await client.storage.from('media').remove([oldStoragePath]).catch(() => {});
+              }
+
+              arch.url = newUrl;
+              arch.size = optBlob.size;
+              modified = true;
+            } catch (eOpt) {
+              console.warn('No se pudo optimizar video en nube:', eOpt);
+            }
+          }
+        }
+      }
+
+      if (modified) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(all.map(sanitizePostForLocalStorage)));
+        await pushCalendarToCloud();
+        renderCalendar();
+        showCalendarToast('✓ Videos antiguos optimizados para ahorrar espacio en Supabase', 'success');
+      }
+    } catch (_) {
+    } finally {
+      heavyVideoOptRunning = false;
+    }
+  }
+
   // Procesar un archivo individual (video o foto) con subida a Supabase Storage
   async function processSingleMediaFile(file, onProgress) {
     const isVideo = file.type && file.type.startsWith('video') || /\.(mp4|mov|webm|m4v)$/i.test(file.name);
@@ -3186,15 +3425,6 @@
     const targetPostId = (document.getElementById('edit-post-id')?.value || '').trim() || ('post_' + Date.now());
 
     if (isVideo) {
-      if (onProgress) onProgress('Subiendo video al servidor...');
-      let cloudVidUrl = '';
-      try {
-        cloudVidUrl = await uploadMediaFileToCloud(file, localId, targetPostId, file.name, file.type || 'video/mp4');
-      } catch (errUp) {
-        console.warn('Fallo al subir video a Supabase Storage, fallback local:', errUp);
-        cloudVidUrl = objectUrl;
-      }
-
       if (onProgress) onProgress('Generando póster...');
       const poster = await extractVideoPoster(file);
       let cloudPosterUrl = poster;
@@ -3207,8 +3437,28 @@
         } catch (_) {}
       }
 
+      if (onProgress) onProgress('Optimizando video para web...');
+      const { blob: uploadBlob, mimeType: uploadMime, compressed } = await compressVideoForWeb(file, onProgress);
+
+      if (uploadBlob.size > 49 * 1024 * 1024) {
+        showCalendarToast('⚠️ El video supera los 50 MB permitidos por Supabase. Expórtalo más liviano.', 'warning');
+      }
+
+      if (onProgress) onProgress('Subiendo video al servidor...');
+      let cloudVidUrl = '';
+      try {
+        const ext = compressed ? (uploadMime.includes('mp4') ? 'mp4' : 'webm') : (file.name.split('.').pop() || 'mp4');
+        const uploadName = compressed
+          ? file.name.replace(/\.[^.]+$/, '') + `_opt.${ext}`
+          : file.name;
+        cloudVidUrl = await uploadMediaFileToCloud(uploadBlob, localId, targetPostId, uploadName, uploadMime);
+      } catch (errUp) {
+        console.warn('Fallo al subir video a Supabase Storage, fallback local:', errUp);
+        cloudVidUrl = objectUrl;
+      }
+
       // Guardar también en IndexedDB asíncronamente como respaldo
-      saveMediaBlob(mediaId, file, { tipo: 'video', poster: cloudPosterUrl || poster, name: file.name }).catch(() => {});
+      saveMediaBlob(mediaId, uploadBlob, { tipo: 'video', poster: cloudPosterUrl || poster, name: file.name }).catch(() => {});
 
       if (onProgress) onProgress('Listo ✓');
       return {
@@ -3217,7 +3467,7 @@
         url: cloudVidUrl || objectUrl,
         thumb: cloudPosterUrl || poster,
         name: file.name,
-        size: file.size,
+        size: uploadBlob.size || file.size,
         hasBlob: true,
         status: 'ready'
       };
@@ -3724,6 +3974,7 @@
       try {
         syncCalendarCloud('pull', true).then(() => {
           autoMigrateLocalMediaToCloud();
+          autoOptimizeHeavyCloudVideos();
         });
       } catch (_) {}
     }
