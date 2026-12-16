@@ -3248,10 +3248,13 @@
       let audioCtx = null;
       let recorder = null;
       let rafId = null;
+      let fallbackInterval = null;
       let finished = false;
+      const MAX_DURATION_SEC = 60;
 
       const cleanup = () => {
         if (rafId) cancelAnimationFrame(rafId);
+        if (fallbackInterval) clearInterval(fallbackInterval);
         try { video.pause(); } catch (_) {}
         try { video.remove(); } catch (_) {}
         try { URL.revokeObjectURL(objUrl); } catch (_) {}
@@ -3267,8 +3270,8 @@
         resolve({ blob: fileOrBlob, mimeType: fileOrBlob.type || 'video/mp4', compressed: false });
       };
 
-      // Timeout de seguridad (máximo 120s)
-      const safetyTimer = setTimeout(failFallback, 120000);
+      // Timeout de seguridad (máximo 150s)
+      const safetyTimer = setTimeout(failFallback, 150000);
 
       video.onerror = () => {
         clearTimeout(safetyTimer);
@@ -3321,7 +3324,7 @@
           const chunks = [];
           recorder = new MediaRecorder(finalStream, {
             mimeType: selectedMime,
-            videoBitsPerSecond: 1100000,
+            videoBitsPerSecond: 1400000,
             audioBitsPerSecond: 96000
           });
 
@@ -3343,28 +3346,45 @@
             }
           };
 
-          const drawFrame = () => {
+          const stopRecordingSafely = () => {
+            if (recorder && recorder.state !== 'inactive') {
+              try { recorder.stop(); } catch (_) {}
+            }
+          };
+
+          const effectiveDuration = Math.min(video.duration || MAX_DURATION_SEC, MAX_DURATION_SEC);
+
+          const renderStep = () => {
             if (finished || video.paused || video.ended) return;
+            if (video.currentTime >= MAX_DURATION_SEC) {
+              try { video.pause(); } catch (_) {}
+              stopRecordingSafely();
+              return;
+            }
             ctx.drawImage(video, 0, 0, outW, outH);
-            if (onProgress && video.duration > 0) {
-              const pct = Math.min(99, Math.round((video.currentTime / video.duration) * 100));
+            if (onProgress && effectiveDuration > 0) {
+              const pct = Math.min(99, Math.round((video.currentTime / effectiveDuration) * 100));
               onProgress(`Optimizando video (${pct}%)...`);
             }
-            rafId = requestAnimationFrame(drawFrame);
           };
 
-          video.onended = () => {
-            if (recorder && recorder.state !== 'inactive') {
-              recorder.stop();
-            }
+          const drawLoop = () => {
+            if (finished || video.paused || video.ended) return;
+            renderStep();
+            rafId = requestAnimationFrame(drawLoop);
           };
 
-          recorder.start(500);
+          video.onended = stopRecordingSafely;
+
+          // Iniciar sin timeslice (recorder.start()) para evitar MP4 fragmentado cada 500ms
+          recorder.start();
           if (audioCtx && audioCtx.state === 'suspended') {
             await audioCtx.resume().catch(() => {});
           }
           await video.play();
-          drawFrame();
+          // Respaldo de intervalo por si la pestaña pierde foco durante la compresión
+          fallbackInterval = setInterval(renderStep, 42);
+          drawLoop();
         } catch (err) {
           clearTimeout(safetyTimer);
           failFallback();
