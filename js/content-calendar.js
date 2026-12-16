@@ -2305,12 +2305,13 @@
     }
 
     // Renderizado Multimedia según formato
-    mediaBox.className = `ig-media-box ${post.tipo === 'reel' ? 'aspect-reel' : 'aspect-post'}`;
+    const archivos = post.archivos && post.archivos.length > 0 ? post.archivos : [{ url: '../assets/kori-mark.png', tipo: 'imagen' }];
+    const isSingleVideoPost = post.tipo === 'reel' || (post.tipo === 'post' && archivos.length === 1 && archivos[0].tipo === 'video');
+
+    mediaBox.className = `ig-media-box ${isSingleVideoPost ? 'aspect-reel' : 'aspect-post'}`;
     mediaBox.innerHTML = '';
 
-    const archivos = post.archivos && post.archivos.length > 0 ? post.archivos : [{ url: '../assets/kori-mark.png', tipo: 'imagen' }];
-
-    if (post.tipo === 'reel') {
+    if (isSingleVideoPost) {
       const vid = archivos[0];
       let videoSrc = vid.url || '';
       // Si por error previo videoSrc apunta a una miniatura .webp o .jpg, descartarla como fuente de video
@@ -2377,7 +2378,29 @@
 
       // Si ya hay videoSrc o está en caché en memoria, reproducir de inmediato
       if (videoSrc) {
-        startVideoPlayback(videoSrc);
+        if (videoSrc.startsWith('https://')) {
+          const cacheKey = `url_${videoSrc}`;
+          if (mediaBlobUrlCache.has(cacheKey)) {
+            startVideoPlayback(mediaBlobUrlCache.get(cacheKey));
+          } else {
+            // Cargar el video completo en memoria para evitar cortes por Range 206 en fMP4 móviles
+            if (spinner) spinner.style.display = 'block';
+            fetch(videoSrc)
+              .then(r => (r.ok ? r.blob() : null))
+              .then(blob => {
+                if (blob && blob.size > 0) {
+                  const fullBlobUrl = URL.createObjectURL(blob);
+                  mediaBlobUrlCache.set(cacheKey, fullBlobUrl);
+                  startVideoPlayback(fullBlobUrl);
+                } else {
+                  startVideoPlayback(videoSrc);
+                }
+              })
+              .catch(() => startVideoPlayback(videoSrc));
+          }
+        } else {
+          startVideoPlayback(videoSrc);
+        }
       } else if (vid.id && mediaBlobUrlCache.has(vid.id)) {
         const cachedUrl = mediaBlobUrlCache.get(vid.id);
         vid.url = cachedUrl;
@@ -3691,8 +3714,16 @@
       return;
     }
 
-    // Auto-activar formato carrusel si hay más de 1 archivo y estaba en post simple
-    if (tempUploadedMedia.length > 1) {
+    // Auto-activar formato reel si hay 1 solo video, o carrusel si hay más de 1 archivo
+    if (tempUploadedMedia.length === 1 && tempUploadedMedia[0].tipo === 'video') {
+      const activeBtn = document.querySelector('.format-choice-btn.active');
+      const reelBtn = document.querySelector('.format-choice-btn[data-format="reel"]');
+      if (activeBtn && activeBtn.dataset.format === 'post' && reelBtn) {
+        document.querySelectorAll('.format-choice-btn').forEach(b => b.classList.remove('active'));
+        reelBtn.classList.add('active');
+      }
+      if (hintBox) hintBox.style.display = 'none';
+    } else if (tempUploadedMedia.length > 1) {
       const activeBtn = document.querySelector('.format-choice-btn.active');
       const carruselBtn = document.querySelector('.format-choice-btn[data-format="carrusel"]');
       if (activeBtn && activeBtn.dataset.format === 'post' && carruselBtn) {
@@ -3795,7 +3826,7 @@
     const existingPost = getLocalPosts().find(p => p.id === ((idInput && idInput.value.trim()) || ''));
 
     const activeFormatBtn = document.querySelector('.format-choice-btn.active');
-    const format = activeFormatBtn ? activeFormatBtn.dataset.format : 'post';
+    let format = activeFormatBtn ? activeFormatBtn.dataset.format : 'post';
 
     const postId = (idInput && idInput.value.trim()) || ('post_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6));
 
@@ -3819,6 +3850,9 @@
     }
 
     tempUploadedMedia = cleanInvalidMediaItems(tempUploadedMedia);
+    if (format === 'post' && tempUploadedMedia.length === 1 && tempUploadedMedia[0].tipo === 'video') {
+      format = 'reel';
+    }
 
     const isBackground = isUploadingMedia;
 
@@ -4249,6 +4283,9 @@
     removeMediaItem: (idx) => {
       tempUploadedMedia.splice(idx, 1);
       tempUploadedMedia = cleanInvalidMediaItems(tempUploadedMedia);
+    if (format === 'post' && tempUploadedMedia.length === 1 && tempUploadedMedia[0].tipo === 'video') {
+      format = 'reel';
+    }
       renderMediaThumbnails();
       const urlsInput = document.getElementById('editor-media-urls-manual');
       if (urlsInput) {
