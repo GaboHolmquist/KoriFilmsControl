@@ -2433,7 +2433,14 @@
             vid.name = file.name;
             savePost(post);
             startVideoPlayback(cloudVidUrl);
-            showCalendarToast('✓ Video optimizado y guardado en la nube con éxito', 'success');
+            const origMB = (file.size / (1024 * 1024)).toFixed(1);
+            const finalMB = ((uploadBlob.size || file.size) / (1024 * 1024)).toFixed(1);
+            showCalendarToast(
+              compressed
+                ? `✓ Video optimizado (${origMB} MB → ${finalMB} MB) y guardado en la nube`
+                : `✓ Video guardado (${finalMB} MB) en la nube`,
+              'success'
+            );
           } catch (errUp) {
             console.warn('Error subiendo video a la nube, guardando respaldo local:', errUp);
             saveMediaBlob(newMediaId, file, { tipo: 'video', poster: posterSrc, name: file.name }).catch(() => {});
@@ -2723,7 +2730,14 @@
             vid.url = cloudVidUrl;
             vid.size = uploadBlob.size || file.size;
             savePost(post);
-            showCalendarToast('✓ Video optimizado y guardado en la nube con éxito', 'success');
+            const origMB = (file.size / (1024 * 1024)).toFixed(1);
+            const finalMB = ((uploadBlob.size || file.size) / (1024 * 1024)).toFixed(1);
+            showCalendarToast(
+              compressed
+                ? `✓ Video optimizado (${origMB} MB → ${finalMB} MB) y guardado en la nube`
+                : `✓ Video guardado (${finalMB} MB) en la nube`,
+              'success'
+            );
           } catch (errUp) {
             console.warn('Error subiendo video a la nube:', errUp);
             saveMediaBlob(newMediaId, file, { tipo: 'video', name: file.name }).catch(() => {});
@@ -3544,6 +3558,13 @@
     }
   }
 
+  function formatBytesShort(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+    return `${b} B`;
+  }
+
   // Actualizar la interfaz visual de progreso de subida
   function updateUploadProgressUI(percent, label, files) {
     const container = document.getElementById('media-upload-progress-container');
@@ -3560,17 +3581,24 @@
     if (fillEl) fillEl.style.width = `${Math.min(100, percent)}%`;
 
     if (listEl && files && files.length > 0) {
-      listEl.innerHTML = files.map(f => `
+      listEl.innerHTML = files.map(f => {
+        const sizeLabel = f.finalSize
+          ? (f.finalSize < f.size
+              ? `${formatBytesShort(f.size)} → <strong style="color:#6ee7b7;">${formatBytesShort(f.finalSize)}</strong>`
+              : `<strong style="color:#6ee7b7;">${formatBytesShort(f.finalSize)}</strong>`)
+          : formatBytesShort(f.size);
+        return `
         <div class="upload-file-item">
           <span class="upload-file-name" title="${f.name}">
             ${f.type && f.type.startsWith('video') ? '🎬' : '🖼️'} ${f.name}
-            <span style="color:#64748b; font-size:0.68rem; margin-left:4px;">(${(f.size / (1024 * 1024)).toFixed(1)} MB)</span>
+            <span style="color:#94a3b8; font-size:0.72rem; margin-left:4px;">(${sizeLabel})</span>
           </span>
-          <span class="upload-file-status status-${f.status || 'loading'}">
+          <span class="upload-file-status status-${f.status || 'loading'}" style="${f.status === 'done' ? 'color:#34d399; font-weight:700;' : ''}">
             ${f.statusText || 'Procesando...'}
           </span>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
   }
 
@@ -3582,6 +3610,7 @@
       file: f,
       name: f.name,
       size: f.size,
+      finalSize: null,
       type: f.type,
       status: 'loading',
       statusText: 'Iniciando...'
@@ -3609,8 +3638,12 @@
         });
 
         tempUploadedMedia.push(processed);
+        fItem.finalSize = processed.size || fItem.size;
+        const wasCompressed = fItem.finalSize < fItem.size;
         fItem.status = 'done';
-        fItem.statusText = 'Listo ✓';
+        fItem.statusText = wasCompressed
+          ? `✓ Optimizado (${formatBytesShort(fItem.finalSize)})`
+          : `✓ Listo (${formatBytesShort(fItem.finalSize)})`;
         renderMediaThumbnails();
       } catch (err) {
         console.error('Error procesando archivo:', err);
@@ -3625,21 +3658,22 @@
           size: fItem.size,
           status: 'ready'
         });
+        fItem.finalSize = fItem.size;
         fItem.status = 'done';
-        fItem.statusText = 'Listo ✓';
+        fItem.statusText = `✓ Listo (${formatBytesShort(fItem.size)})`;
         renderMediaThumbnails();
       }
     }
 
     isUploadingMedia = false;
-    updateUploadProgressUI(100, '¡Archivos listos para publicar!', filesState);
+    updateUploadProgressUI(100, '✓ ¡Archivos procesados y listos!', filesState);
 
     setTimeout(() => {
       const container = document.getElementById('media-upload-progress-container');
       if (container && !isUploadingMedia) {
         container.classList.add('hidden');
       }
-    }, 2500);
+    }, 6500);
 
     if (e.target) e.target.value = '';
   }
@@ -3683,9 +3717,10 @@
         <div class="thumb-order-badge">${idx + 1}</div>
         ${m.tipo === 'video' ? `
           <img src="${m.thumb || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Video Thumbnail" onerror="this.src='../assets/kori-mark.png'">
-          <span class="thumb-video-badge">🎬 Video</span>
+          <span class="thumb-video-badge">🎬 ${m.size ? `✓ ${formatBytesShort(m.size)}` : 'Video'}</span>
         ` : `
           <img src="${m.thumb || m.url || '../assets/kori-mark.png'}" class="media-thumb-item" alt="Thumb" onerror="this.src='../assets/kori-mark.png'">
+          ${m.size ? `<span class="thumb-video-badge" style="background:rgba(16,185,129,0.85); color:#052e16;">✓ ${formatBytesShort(m.size)}</span>` : ''}
         `}
         <div class="thumb-reorder-buttons">
           ${idx > 0 ? `
