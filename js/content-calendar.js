@@ -992,12 +992,16 @@
         }
       }
 
-      // Fusionar si obtuvimos posts de la nube
+      // Fusionar si obtuvimos posts de la nube (solo marcar changed si realmente cambió el contenido)
       if (cloudPosts && Array.isArray(cloudPosts) && cloudPosts.length > 0) {
+        const prevRaw = localStorage.getItem(STORAGE_KEY) || '';
         const localPosts = getAllPosts();
         const merged = mergePosts(localPosts, cloudPosts);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-        changed = true;
+        const nextRaw = JSON.stringify(merged);
+        if (nextRaw !== prevRaw) {
+          localStorage.setItem(STORAGE_KEY, nextRaw);
+          changed = true;
+        }
       }
     } catch (errP) {
       console.warn('Advertencia descargando posts de la nube:', errP);
@@ -1017,10 +1021,14 @@
           const rawM = dataM[0].visitor_id.substring(SYNC_PREFIX_MARKERS.length);
           const parsedM = JSON.parse(rawM);
           if (parsedM && parsedM.markers && typeof parsedM.markers === 'object') {
+            const prevMRaw = localStorage.getItem(DAY_MARKERS_STORAGE_KEY) || '';
             const localMarkers = getAllDayMarkers();
             const mergedM = mergeMarkers(localMarkers, parsedM.markers);
-            localStorage.setItem(DAY_MARKERS_STORAGE_KEY, JSON.stringify(mergedM));
-            changed = true;
+            const nextMRaw = JSON.stringify(mergedM);
+            if (nextMRaw !== prevMRaw) {
+              localStorage.setItem(DAY_MARKERS_STORAGE_KEY, nextMRaw);
+              changed = true;
+            }
           }
         }
       }
@@ -1057,21 +1065,13 @@
       if (direction === 'push' || direction === 'both') {
         await pushCalendarToCloud();
       }
-      renderCalendar();
-
-      // Si hubo cambios nuevos desde la nube y hay un post abierto en preview (sin editar notas), refrescar su badge/estado
-      if (didPullChange) {
-        const previewModal = document.getElementById('instagram-post-preview-modal');
-        const notesForm = document.getElementById('ig-notes-inline-form');
-        const isEditingNotes = notesForm && notesForm.style.display !== 'none';
-        if (previewModal && !previewModal.classList.contains('hidden') && !isEditingNotes) {
-          const activeId = window.history.state && window.history.state.postId;
-          if (activeId) {
-            const exists = getLocalPosts().some(p => p.id === activeId);
-            if (exists) openInstagramPreview(activeId);
-          }
-        }
+      if (direction === 'pull' && didPullChange) {
+        renderCalendar();
+      } else if (direction !== 'pull') {
+        renderCalendar();
       }
+
+      // Nunca reconstruir el modal de previsualización mientras está abierto para no reiniciar videos ni sonido
 
       if (!silent) {
         showCalendarToast('¡Sincronizado con la nube con éxito! ✓', 'success');
