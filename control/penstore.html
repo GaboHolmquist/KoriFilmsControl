@@ -65,6 +65,9 @@
     .ps-gallery-mini-btn { border: none; background: transparent; color: #f8fafc; cursor: pointer; padding: 1px 4px; font-size: 0.72rem; line-height: 1; }
     .ps-gallery-mini-btn:hover { color: #6ee7b7; }
     .ps-upload-status { font-size: 0.78rem; color: #6ee7b7; min-height: 1.1em; }
+    .ps-dropzone { border: 1.5px dashed rgba(255,255,255,0.22); border-radius: 10px; padding: 0.75rem 0.9rem; text-align: center; background: rgba(255,255,255,0.025); color: #94a3b8; font-size: 0.8rem; cursor: pointer; transition: border-color 0.18s, background 0.18s, color 0.18s; margin-top: 0.4rem; }
+    .ps-dropzone:hover { border-color: rgba(16, 185, 129, 0.5); color: #e2e8f0; }
+    .ps-dropzone.dragover { border-color: #10b981; background: rgba(16, 185, 129, 0.14); color: #6ee7b7; }
 
     .ps-row-actions { display: flex; gap: 0.45rem; justify-content: flex-end; }
 
@@ -260,13 +263,19 @@
             <div class="form-group">
               <label class="form-label">Portada (WebP optimizada)</label>
               <input id="f-image" type="text" class="form-input" placeholder="/images/pens/... o https://...">
-              <input id="f-image-file" type="file" accept="image/*" style="margin-top: 0.4rem; font-size: 0.8rem;">
+              <div id="drop-cover-image" class="ps-dropzone" title="Arrastra una imagen o haz clic para seleccionar">
+                📷 Arrastra aquí la foto de portada o <u>haz clic</u>
+                <input id="f-image-file" type="file" accept="image/*" style="display:none;">
+              </div>
               <div id="f-image-status" class="ps-upload-status"></div>
             </div>
             <div class="form-group">
               <label class="form-label">Video o GIF principal (Slide 1 del producto)</label>
               <input id="f-video" type="text" class="form-input" placeholder="https://... (.mp4, .webm o .gif)">
-              <input id="f-video-file" type="file" accept="video/mp4,video/webm,image/gif" style="margin-top: 0.4rem; font-size: 0.8rem;">
+              <div id="drop-video-file" class="ps-dropzone" title="Arrastra un video/GIF o haz clic para seleccionar">
+                🎬 Arrastra aquí un video/GIF o <u>haz clic</u>
+                <input id="f-video-file" type="file" accept="video/mp4,video/webm,image/gif" style="display:none;">
+              </div>
               <div id="f-video-status" class="ps-upload-status"></div>
             </div>
           </div>
@@ -274,10 +283,11 @@
           <div class="form-group">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
               <label class="form-label" style="margin:0;">Fotos del Carrusel Interno (<span id="f-gallery-count">0</span>/5)</label>
-              <label class="btn btn-sm btn-outline" style="cursor:pointer; margin:0;">
-                + Agregar Fotos (se optimizan a WebP)
-                <input id="f-gallery-files" type="file" accept="image/*" multiple style="display:none;">
-              </label>
+              <span style="font-size:0.75rem; color:#94a3b8;">Se optimizan automáticamente a WebP</span>
+            </div>
+            <div id="drop-gallery-images" class="ps-dropzone" style="margin-top:0.45rem;" title="Arrastra hasta 5 fotos o haz clic para seleccionar">
+              🖼️ Arrastra aquí hasta 5 fotos para el carrusel interno o <u>haz clic</u>
+              <input id="f-gallery-files" type="file" accept="image/*" multiple style="display:none;">
             </div>
             <div id="f-gallery-status" class="ps-upload-status" style="margin-top:0.3rem;"></div>
             <div id="f-gallery-thumbs" class="ps-gallery-thumbs" style="margin-top:0.5rem;"></div>
@@ -323,6 +333,6 @@
 
   <div id="ps-toast" class="ps-toast hidden"></div>
 
-  <script type="module" src="../js/penstore-admin.js?v=6"></script>
+  <script type="module" src="../js/penstore-admin.js?v=7"></script>
 </body>
 </html>

@@ -819,6 +819,130 @@ function syncModalConditionControls() {
   }
 }
 
+function lockBackgroundScroll() {
+  document.body.style.overflow = 'hidden';
+  document.documentElement.style.overflow = 'hidden';
+}
+
+function unlockBackgroundScroll() {
+  document.body.style.overflow = '';
+  document.documentElement.style.overflow = '';
+}
+
+function closeModal() {
+  const modal = document.getElementById('pen-modal');
+  if (modal) modal.classList.add('hidden');
+  unlockBackgroundScroll();
+}
+
+function attachDropzoneHandlers(zoneEl, fileInputEl, onFiles) {
+  if (!zoneEl) return;
+
+  zoneEl.addEventListener('click', (e) => {
+    if (fileInputEl && e.target !== fileInputEl) {
+      fileInputEl.click();
+    }
+  });
+
+  ['dragenter', 'dragover'].forEach((evt) => {
+    zoneEl.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoneEl.classList.add('dragover');
+    });
+  });
+
+  ['dragleave', 'dragend'].forEach((evt) => {
+    zoneEl.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoneEl.classList.remove('dragover');
+    });
+  });
+
+  zoneEl.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    zoneEl.classList.remove('dragover');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length > 0) onFiles(files);
+  });
+}
+
+async function processCoverImageFile(file) {
+  if (!file) return;
+  const statusEl = document.getElementById('f-image-status');
+  try {
+    if (statusEl) statusEl.textContent = 'Optimizando a WebP...';
+    const { blob, contentType, ext } = await compressImageToWebPBlob(file);
+    const origKB = Math.round(file.size / 1024);
+    const newKB = Math.round(blob.size / 1024);
+    if (statusEl) statusEl.textContent = `Subiendo (${origKB} KB → ${newKB} KB)...`;
+    const baseName = file.name.replace(/\.[^.]+$/, '') + '.' + ext;
+    const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
+    document.getElementById('f-image').value = publicUrl;
+    if (statusEl) statusEl.textContent = `✓ Lista: ${origKB} KB → ${newKB} KB (WebP)`;
+    showToast('✓ Portada optimizada y cargada');
+  } catch (e) {
+    if (statusEl) statusEl.textContent = '';
+    alert(e.message);
+  }
+}
+
+async function processVideoFile(file) {
+  if (!file) return;
+  const statusEl = document.getElementById('f-video-status');
+  try {
+    const mb = (file.size / (1024 * 1024)).toFixed(1);
+    if (statusEl) statusEl.textContent = `Subiendo ${file.name} (${mb} MB)...`;
+    const publicUrl = await uploadMediaBlobToPenStore(file, file.name, file.type || 'video/mp4');
+    document.getElementById('f-video').value = publicUrl;
+    if (statusEl) statusEl.textContent = `✓ Video/GIF subido (${mb} MB)`;
+    showToast('✓ Video/GIF cargado');
+  } catch (e) {
+    if (statusEl) statusEl.textContent = '';
+    alert(e.message);
+  }
+}
+
+async function processGalleryImageFiles(files) {
+  if (!files || files.length === 0) return;
+  const imageFiles = files.filter((f) => f.type?.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|avif)$/i.test(f.name));
+  if (imageFiles.length === 0) {
+    showToast('⚠️ Arrastra archivos de imagen válidos (JPG, PNG, WebP)');
+    return;
+  }
+  const statusEl = document.getElementById('f-gallery-status');
+  const remaining = LIMIT_GALLERY - editingGalleryImages.length;
+  if (remaining <= 0) {
+    showToast(`⚠️ Máximo ${LIMIT_GALLERY} fotos en el carrusel interno del producto.`);
+    return;
+  }
+  const batch = imageFiles.slice(0, remaining);
+  if (imageFiles.length > remaining) {
+    showToast(`Solo se agregaron ${remaining} foto(s) para respetar el máximo de ${LIMIT_GALLERY}.`);
+  }
+
+  for (let i = 0; i < batch.length; i++) {
+    const f = batch[i];
+    try {
+      if (statusEl) statusEl.textContent = `Optimizando foto ${i + 1} de ${batch.length} a WebP...`;
+      const { blob, contentType, ext } = await compressImageToWebPBlob(f);
+      const origKB = Math.round(f.size / 1024);
+      const newKB = Math.round(blob.size / 1024);
+      if (statusEl) statusEl.textContent = `Subiendo foto ${i + 1} (${origKB} KB → ${newKB} KB)...`;
+      const baseName = f.name.replace(/\.[^.]+$/, '') + '.' + ext;
+      const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
+      editingGalleryImages.push(publicUrl);
+      renderGalleryThumbs();
+    } catch (err) {
+      alert(`Error subiendo ${f.name}: ${err.message}`);
+    }
+  }
+  if (statusEl) statusEl.textContent = `✓ ${batch.length} foto(s) optimizadas y subidas`;
+  showToast(`✓ ${batch.length} foto(s) agregadas al carrusel`);
+}
+
 function setupModal() {
   const modal = document.getElementById('pen-modal');
   const form = document.getElementById('pen-form');
@@ -828,6 +952,10 @@ function setupModal() {
   const fileInput = document.getElementById('f-image-file');
   const videoInput = document.getElementById('f-video-file');
   const galleryInput = document.getElementById('f-gallery-files');
+  const coverDropZone = document.getElementById('drop-cover-image');
+  const videoDropZone = document.getElementById('drop-video-file');
+  const galleryDropZone = document.getElementById('drop-gallery-images');
+  const galleryThumbsZone = document.getElementById('f-gallery-thumbs');
   const conditionSelect = document.getElementById('f-condition');
 
   if (conditionSelect) {
@@ -835,79 +963,71 @@ function setupModal() {
   }
 
   btnNew.addEventListener('click', () => openModal(null));
-  btnClose.addEventListener('click', () => modal.classList.add('hidden'));
+  btnClose.addEventListener('click', closeModal);
+
+  if (modal) {
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) closeModal();
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+      closeModal();
+    }
+  });
+
+  // Evitar que el navegador abra la imagen si se suelta por error en otro lugar del modal
+  if (modal) {
+    modal.addEventListener('dragover', (e) => e.preventDefault());
+    modal.addEventListener('drop', (e) => e.preventDefault());
+  }
+
+  attachDropzoneHandlers(coverDropZone, fileInput, (files) => processCoverImageFile(files[0]));
+  attachDropzoneHandlers(videoDropZone, videoInput, (files) => processVideoFile(files[0]));
+  attachDropzoneHandlers(galleryDropZone, galleryInput, (files) => processGalleryImageFiles(files));
+  if (galleryThumbsZone) {
+    ['dragenter', 'dragover'].forEach((evt) => {
+      galleryThumbsZone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (galleryDropZone) galleryDropZone.classList.add('dragover');
+      });
+    });
+    ['dragleave', 'dragend'].forEach((evt) => {
+      galleryThumbsZone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (galleryDropZone) galleryDropZone.classList.remove('dragover');
+      });
+    });
+    galleryThumbsZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (galleryDropZone) galleryDropZone.classList.remove('dragover');
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (files.length > 0) processGalleryImageFiles(files);
+    });
+  }
 
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
-    if (!file) return;
-    const statusEl = document.getElementById('f-image-status');
-    try {
-      if (statusEl) statusEl.textContent = 'Optimizando a WebP...';
-      const { blob, contentType, ext } = await compressImageToWebPBlob(file);
-      const origKB = Math.round(file.size / 1024);
-      const newKB = Math.round(blob.size / 1024);
-      if (statusEl) statusEl.textContent = `Subiendo (${origKB} KB → ${newKB} KB)...`;
-      const baseName = file.name.replace(/\.[^.]+$/, '') + '.' + ext;
-      const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
-      document.getElementById('f-image').value = publicUrl;
-      if (statusEl) statusEl.textContent = `✓ Lista: ${origKB} KB → ${newKB} KB (WebP)`;
-    } catch (e) {
-      if (statusEl) statusEl.textContent = '';
-      alert(e.message);
-    }
+    if (file) await processCoverImageFile(file);
+    fileInput.value = '';
   });
 
   if (videoInput) {
     videoInput.addEventListener('change', async () => {
       const file = videoInput.files?.[0];
-      if (!file) return;
-      const statusEl = document.getElementById('f-video-status');
-      try {
-        const mb = (file.size / (1024 * 1024)).toFixed(1);
-        if (statusEl) statusEl.textContent = `Subiendo ${file.name} (${mb} MB)...`;
-        const publicUrl = await uploadMediaBlobToPenStore(file, file.name, file.type || 'video/mp4');
-        document.getElementById('f-video').value = publicUrl;
-        if (statusEl) statusEl.textContent = `✓ Video/GIF subido (${mb} MB)`;
-      } catch (e) {
-        if (statusEl) statusEl.textContent = '';
-        alert(e.message);
-      }
+      if (file) await processVideoFile(file);
+      videoInput.value = '';
     });
   }
 
   if (galleryInput) {
     galleryInput.addEventListener('change', async () => {
       const files = Array.from(galleryInput.files || []);
-      if (files.length === 0) return;
-      const statusEl = document.getElementById('f-gallery-status');
-      const remaining = LIMIT_GALLERY - editingGalleryImages.length;
-      if (remaining <= 0) {
-        showToast(`⚠️ Máximo ${LIMIT_GALLERY} fotos en el carrusel interno del producto.`);
-        galleryInput.value = '';
-        return;
-      }
-      const batch = files.slice(0, remaining);
-      if (files.length > remaining) {
-        showToast(`Solo se agregaron ${remaining} foto(s) para respetar el máximo de ${LIMIT_GALLERY}.`);
-      }
-
-      for (let i = 0; i < batch.length; i++) {
-        const f = batch[i];
-        try {
-          if (statusEl) statusEl.textContent = `Optimizando foto ${i + 1} de ${batch.length} a WebP...`;
-          const { blob, contentType, ext } = await compressImageToWebPBlob(f);
-          const origKB = Math.round(f.size / 1024);
-          const newKB = Math.round(blob.size / 1024);
-          if (statusEl) statusEl.textContent = `Subiendo foto ${i + 1} (${origKB} KB → ${newKB} KB)...`;
-          const baseName = f.name.replace(/\.[^.]+$/, '') + '.' + ext;
-          const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
-          editingGalleryImages.push(publicUrl);
-          renderGalleryThumbs();
-        } catch (err) {
-          alert(`Error subiendo ${f.name}: ${err.message}`);
-        }
-      }
-      if (statusEl) statusEl.textContent = `✓ ${batch.length} foto(s) optimizadas y subidas`;
+      await processGalleryImageFiles(files);
       galleryInput.value = '';
     });
   }
@@ -972,7 +1092,7 @@ function setupModal() {
       alert(data.error || 'Error guardando pluma');
       return;
     }
-    modal.classList.add('hidden');
+    closeModal();
     showToast(`${pen.brand} ${pen.model} guardada ✓`);
     await loadPens();
   });
@@ -985,7 +1105,7 @@ function setupModal() {
       headers,
       body: JSON.stringify({ action: 'delete_pen', id: editingPenId }),
     });
-    modal.classList.add('hidden');
+    closeModal();
     await loadPens();
   });
 }
@@ -1035,5 +1155,6 @@ function openModal(pen) {
 
   syncModalConditionControls();
   renderGalleryThumbs();
+  lockBackgroundScroll();
   modal.classList.remove('hidden');
 }
