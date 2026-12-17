@@ -96,23 +96,73 @@ document.addEventListener('DOMContentLoaded', async () => {
 function setupTabs() {
   const tabPens = document.getElementById('tab-pens');
   const tabOrders = document.getElementById('tab-orders');
+  const tabSettings = document.getElementById('tab-settings');
   const panelPens = document.getElementById('panel-pens');
   const panelOrders = document.getElementById('panel-orders');
+  const panelSettings = document.getElementById('panel-settings');
+
+  const activateTab = (activeBtn, activePanel) => {
+    [tabPens, tabOrders, tabSettings].forEach((b) => b && b.classList.remove('active'));
+    [panelPens, panelOrders, panelSettings].forEach((p) => p && p.classList.add('hidden'));
+    if (activeBtn) activeBtn.classList.add('active');
+    if (activePanel) activePanel.classList.remove('hidden');
+  };
 
   tabPens.addEventListener('click', () => {
-    tabPens.classList.add('active');
-    tabOrders.classList.remove('active');
-    panelPens.classList.remove('hidden');
-    panelOrders.classList.add('hidden');
+    activateTab(tabPens, panelPens);
   });
 
   tabOrders.addEventListener('click', async () => {
-    tabOrders.classList.add('active');
-    tabPens.classList.remove('active');
-    panelOrders.classList.remove('hidden');
-    panelPens.classList.add('hidden');
+    activateTab(tabOrders, panelOrders);
     await loadOrders();
   });
+
+  if (tabSettings && panelSettings) {
+    tabSettings.addEventListener('click', () => {
+      activateTab(tabSettings, panelSettings);
+      setupSettingsPanel();
+    });
+  }
+}
+
+function setupSettingsPanel() {
+  const container = document.getElementById('ps-settings-container');
+  if (!container || !window.KFCCompression) return;
+
+  const projectKey = 'penstore';
+  const idPrefix = 'ps-comp';
+  container.innerHTML = `
+    <div style="margin-bottom: 1rem;">
+      <h3 style="margin: 0 0 0.35rem; font-size: 1.05rem; color: #f8fafc;">Ajustes de Compresión — PenStore.cl</h3>
+      <p style="margin: 0; font-size: 0.82rem; color: #94a3b8;">Configura cómo se procesan las imágenes y videos antes de subirlos a Supabase para este catálogo.</p>
+    </div>
+    ${window.KFCCompression.renderSettingsFormHTML(projectKey, idPrefix)}
+    <div style="display:flex; justify-content:flex-end; gap:0.65rem; margin-top:1.1rem; padding-top:0.85rem; border-top:1px solid rgba(255,255,255,0.08);">
+      <button type="button" id="${idPrefix}-reset-btn" class="btn btn-sm btn-outline">Restaurar predeterminados</button>
+      <button type="button" id="${idPrefix}-save-btn" class="btn btn-sm btn-primary">Guardar Ajustes</button>
+    </div>
+  `;
+
+  window.KFCCompression.bindSettingsFormEvents(container, projectKey, idPrefix);
+
+  const saveBtn = document.getElementById(`${idPrefix}-save-btn`);
+  if (saveBtn) {
+    saveBtn.addEventListener('click', () => {
+      const next = window.KFCCompression.readSettingsFromContainer(container, idPrefix);
+      window.KFCCompression.saveSettings(projectKey, next);
+      showToast('✓ Ajustes de compresión guardados para PenStore.cl');
+    });
+  }
+
+  const resetBtn = document.getElementById(`${idPrefix}-reset-btn`);
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      const defaults = window.KFCCompression.getDefaults(projectKey);
+      window.KFCCompression.saveSettings(projectKey, defaults);
+      setupSettingsPanel();
+      showToast('↺ Ajustes restaurados a valores predeterminados');
+    });
+  }
 }
 
 async function loadPens() {
@@ -690,6 +740,16 @@ async function loadOrders() {
 }
 
 async function compressImageToWebPBlob(file, maxDimension = 2000, quality = 0.94) {
+  const cfg = window.KFCCompression?.getSettings('penstore');
+  if (cfg) {
+    if (cfg.imageBypass) {
+      const extMatch = (file.name || '').match(/\.([a-zA-Z0-9]+)$/);
+      const ext = extMatch ? extMatch[1].toLowerCase() : 'jpg';
+      return { blob: file, contentType: file.type || 'image/jpeg', ext };
+    }
+    maxDimension = cfg.imageMaxDim > 0 ? cfg.imageMaxDim : 99999;
+    quality = cfg.imageQuality || quality;
+  }
   return new Promise((resolve) => {
     const objUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -769,6 +829,17 @@ async function uploadMediaBlobToPenStore(blob, fileName, contentType) {
   return data.publicUrl;
 }
 
+function syncCoverWithFirstGallery(prevFirstUrl) {
+  const imgInput = document.getElementById('f-image');
+  if (!imgInput) return;
+  const current = imgInput.value.trim();
+  const isDefaultPlaceholder = !current || current === '/images/pens/jinhao-82-ivory.jpg';
+  const wasSyncedToOldFirst = prevFirstUrl && current === prevFirstUrl;
+  if ((isDefaultPlaceholder || wasSyncedToOldFirst) && editingGalleryImages.length > 0) {
+    imgInput.value = editingGalleryImages[0];
+  }
+}
+
 function renderGalleryThumbs() {
   const wrap = document.getElementById('f-gallery-thumbs');
   const countEl = document.getElementById('f-gallery-count');
@@ -797,9 +868,11 @@ function renderGalleryThumbs() {
     btn.addEventListener('click', () => {
       const i = Number(btn.dataset.idx);
       if (i <= 0) return;
+      const prevFirst = editingGalleryImages[0] || '';
       const tmp = editingGalleryImages[i - 1];
       editingGalleryImages[i - 1] = editingGalleryImages[i];
       editingGalleryImages[i] = tmp;
+      syncCoverWithFirstGallery(prevFirst);
       renderGalleryThumbs();
     });
   });
@@ -808,9 +881,11 @@ function renderGalleryThumbs() {
     btn.addEventListener('click', () => {
       const i = Number(btn.dataset.idx);
       if (i >= editingGalleryImages.length - 1) return;
+      const prevFirst = editingGalleryImages[0] || '';
       const tmp = editingGalleryImages[i + 1];
       editingGalleryImages[i + 1] = editingGalleryImages[i];
       editingGalleryImages[i] = tmp;
+      syncCoverWithFirstGallery(prevFirst);
       renderGalleryThumbs();
     });
   });
@@ -818,7 +893,9 @@ function renderGalleryThumbs() {
   wrap.querySelectorAll('.btn-gal-del').forEach((btn) => {
     btn.addEventListener('click', () => {
       const i = Number(btn.dataset.idx);
+      const prevFirst = editingGalleryImages[0] || '';
       editingGalleryImages.splice(i, 1);
+      syncCoverWithFirstGallery(prevFirst);
       renderGalleryThumbs();
     });
   });
@@ -965,8 +1042,10 @@ async function processGalleryImageFiles(files) {
       const newKB = Math.round(blob.size / 1024);
       if (statusEl) statusEl.textContent = `Subiendo foto ${i + 1} (${origKB} KB → ${newKB} KB)...`;
       const baseName = f.name.replace(/\.[^.]+$/, '') + '.' + ext;
+      const prevFirst = editingGalleryImages[0] || '';
       const publicUrl = await uploadMediaBlobToPenStore(blob, baseName, contentType);
       editingGalleryImages.push(publicUrl);
+      syncCoverWithFirstGallery(prevFirst);
       renderGalleryThumbs();
     } catch (err) {
       alert(`Error subiendo ${f.name}: ${err.message}`);

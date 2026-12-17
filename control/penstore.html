@@ -134,6 +134,7 @@
     <div class="ps-tabs">
       <button id="tab-pens" class="ps-tab active" type="button">Catálogo &amp; Stock</button>
       <button id="tab-orders" class="ps-tab" type="button">Pedidos &amp; Envíos (Mercado Pago)</button>
+      <button id="tab-settings" class="ps-tab" type="button">⚙️ Ajustes</button>
     </div>
 
     <div id="ps-loading" class="text-center" style="padding: 3rem 0;">
@@ -178,6 +179,10 @@
         </div>
       </div>
       <div id="orders-list" class="ps-orders-list"></div>
+    </section>
+
+    <section id="panel-settings" class="hidden">
+      <div id="ps-settings-container" class="ps-order-card" style="max-width: 600px;"></div>
     </section>
   </main>
 
@@ -338,6 +343,7 @@
 
   <div id="ps-toast" class="ps-toast hidden"></div>
 
-  <script type="module" src="../js/penstore-admin.js?v=10"></script>
+  <script src="../js/compression-settings.js?v=1"></script>
+  <script type="module" src="../js/penstore-admin.js?v=11"></script>
 </body>
 </html>

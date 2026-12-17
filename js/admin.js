@@ -1098,6 +1098,14 @@
   }
 
   async function compressImageToWebP(file) {
+    const cfg = window.KFCCompression?.getSettings(state.currentLocalId || 'tencha');
+    if (cfg && cfg.imageBypass) {
+      selectedFotoType = file.type || 'image/jpeg';
+      return file;
+    }
+    const maxDim = cfg ? (cfg.imageMaxDim > 0 ? cfg.imageMaxDim : 4000) : 900;
+    const quality = cfg ? (cfg.imageQuality || 0.85) : 0.82;
+
     return new Promise((resolve) => {
       const url = URL.createObjectURL(file);
       const img = new Image();
@@ -1114,12 +1122,14 @@
             sh = img.width / targetRatio;
             sy = (img.height - sh) / 2;
           }
-          const outW = Math.min(900, Math.round(sw));
+          const outW = Math.min(maxDim, Math.round(sw));
           const outH = Math.round(outW / targetRatio);
           const canvas = document.createElement('canvas');
           canvas.width = outW;
           canvas.height = outH;
           const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
 
           canvas.toBlob((blob) => {
@@ -1130,9 +1140,9 @@
               canvas.toBlob((jpgBlob) => {
                 selectedFotoType = 'image/jpeg';
                 resolve(jpgBlob || file);
-              }, 'image/jpeg', 0.85);
+              }, 'image/jpeg', Math.min(0.96, quality + 0.03));
             }
-          }, 'image/webp', 0.82);
+          }, 'image/webp', quality);
         } catch {
           resolve(file);
         }
@@ -1505,6 +1515,13 @@
   window.handleFotoSelect = handleFotoSelect;
   window.handleVideoSelect = handleVideoSelect;
   window.autoFillCarpeta = autoFillCarpeta;
+
+  window.openProjectCompressionSettings = function () {
+    const localId = state.currentLocalId || 'tencha';
+    const badgeEl = document.getElementById('topbarLocalBadge');
+    const label = badgeEl && badgeEl.textContent ? badgeEl.textContent.trim() : localId;
+    window.KFCCompression?.openSettingsModal(localId, label);
+  };
 
   window._kfc = {
     filterCat: (cat) => { state.searchTerm = ''; renderDashboard(); },

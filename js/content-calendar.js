@@ -577,6 +577,14 @@
   }
 
   function compressImageToWebQualityBlob(file, maxDimension = 1080, quality = 0.82) {
+    const cfg = window.KFCCompression?.getSettings(calendarState.currentLocalId || 'tencha');
+    if (cfg) {
+      if (cfg.imageBypass) {
+        return Promise.resolve({ blob: file, type: file.type || 'image/jpeg' });
+      }
+      maxDimension = cfg.imageMaxDim > 0 ? cfg.imageMaxDim : 99999;
+      quality = cfg.imageQuality || quality;
+    }
     return new Promise((resolve) => {
       const img = new Image();
       const objUrl = URL.createObjectURL(file);
@@ -3209,6 +3217,19 @@
 
   // Reducir y optimizar imagen a calidad web ligera (max 1080px, WebP 80%)
   function compressImageToWebQuality(file, maxDimension = 1080, quality = 0.8) {
+    const cfg = window.KFCCompression?.getSettings(calendarState.currentLocalId || 'tencha');
+    if (cfg) {
+      if (cfg.imageBypass) {
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve({ url: ev.target.result, tipo: 'imagen' });
+          reader.onerror = () => resolve({ url: '../assets/kori-mark.png', tipo: 'imagen' });
+          reader.readAsDataURL(file);
+        });
+      }
+      maxDimension = cfg.imageMaxDim > 0 ? cfg.imageMaxDim : 99999;
+      quality = cfg.imageQuality || quality;
+    }
     return new Promise((resolve) => {
       const img = new Image();
       const reader = new FileReader();
@@ -3359,9 +3380,11 @@
 
           const finalStream = new MediaStream(combinedTracks);
           const chunks = [];
+          const videoCfg = window.KFCCompression?.getSettings(calendarState.currentLocalId || 'tencha');
+          const vBitrate = (videoCfg && videoCfg.videoBitrate) ? videoCfg.videoBitrate : 1400000;
           recorder = new MediaRecorder(finalStream, {
             mimeType: selectedMime,
-            videoBitsPerSecond: 1400000,
+            videoBitsPerSecond: vBitrate,
             audioBitsPerSecond: 96000
           });
 
