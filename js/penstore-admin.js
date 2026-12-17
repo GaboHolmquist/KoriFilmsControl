@@ -689,7 +689,7 @@ async function loadOrders() {
   }
 }
 
-async function compressImageToWebPBlob(file, maxDimension = 1080, quality = 0.82) {
+async function compressImageToWebPBlob(file, maxDimension = 2000, quality = 0.94) {
   return new Promise((resolve) => {
     const objUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -710,6 +710,8 @@ async function compressImageToWebPBlob(file, maxDimension = 1080, quality = 0.82
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, width, height);
         canvas.toBlob(
           (blob) => {
@@ -719,7 +721,7 @@ async function compressImageToWebPBlob(file, maxDimension = 1080, quality = 0.82
               canvas.toBlob(
                 (jpgBlob) => resolve({ blob: jpgBlob || file, contentType: 'image/jpeg', ext: 'jpg' }),
                 'image/jpeg',
-                0.85
+                0.92
               );
             }
           },
