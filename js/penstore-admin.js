@@ -21,7 +21,7 @@ let editingGalleryImages = [];
 let currentFilter = 'all';
 let currentOrderFilter = 'active';
 let currentSearch = '';
-let currentViewMode = 'list'; // 'list' | 'grid'
+let currentViewMode = 'grid'; // 'grid' | 'list'
 let toastTimeout = null;
 
 function showToast(message) {
@@ -59,6 +59,16 @@ function resolveImgUrl(url) {
   if (!url) return 'https://penstore.cl/images/pens/jinhao-82-ivory.jpg';
   if (url.startsWith('/')) return `https://penstore.cl${url}`;
   return url;
+}
+
+function getDisplayCoverUrl(pen) {
+  const defaultPlaceholder = '/images/pens/jinhao-82-ivory.jpg';
+  const rawImg = String(pen?.image_url || '').trim();
+  const gallery = Array.isArray(pen?.gallery_images) ? pen.gallery_images.filter(Boolean) : [];
+  if ((!rawImg || rawImg === defaultPlaceholder) && gallery.length > 0) {
+    return resolveImgUrl(gallery[0]);
+  }
+  return resolveImgUrl(rawImg);
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -421,7 +431,7 @@ function renderPens() {
       row.className = `ps-list-row ${pen.active ? '' : 'inactive'}`;
       row.innerHTML = `
         <div class="ps-row-item">
-          <img src="${resolveImgUrl(pen.image_url)}" alt="${pen.brand} ${pen.model}" class="ps-row-thumb">
+          <img src="${getDisplayCoverUrl(pen)}" alt="${pen.brand} ${pen.model}" class="ps-row-thumb">
           <div class="ps-row-info">
             <div class="ps-row-title">${pen.brand} ${pen.model}</div>
             <div class="ps-row-sub">
@@ -462,10 +472,22 @@ function renderPens() {
   }
 
   filtered.forEach((pen) => {
+    const galleryCount = Array.isArray(pen.gallery_images) ? pen.gallery_images.filter(Boolean).length : 0;
+    const hasVideo = Boolean(pen.video_url && String(pen.video_url).trim());
     const card = document.createElement('div');
     card.className = `ps-card ${pen.active ? '' : 'inactive'}`;
     card.innerHTML = `
-      <img src="${resolveImgUrl(pen.image_url)}" alt="${pen.brand} ${pen.model}" class="ps-card-img">
+      <div class="ps-card-media-wrap">
+        <img src="${getDisplayCoverUrl(pen)}" alt="${pen.brand} ${pen.model}" class="ps-card-img">
+        <div class="ps-card-media-badges">
+          <span class="ps-media-badge ${galleryCount > 0 ? 'has-media' : 'missing-media'}" title="Fotos en carrusel interno">
+            📷 ${galleryCount}/5
+          </span>
+          <span class="ps-media-badge ${hasVideo ? 'has-media' : 'missing-media'}" title="${hasVideo ? 'Video cargado' : 'Sin video cargado'}">
+            ${hasVideo ? '🎬 Video' : '🎬 0'}
+          </span>
+        </div>
+      </div>
       <div class="ps-card-body">
         <div>
           <div class="ps-badge-row">
@@ -1063,7 +1085,12 @@ function setupModal() {
       filling_system: document.getElementById('f-filling').value.trim(),
       material: document.getElementById('f-material').value.trim(),
       weight_grams: Number(document.getElementById('f-weight').value) || null,
-      image_url: document.getElementById('f-image').value.trim(),
+      image_url:
+        (!document.getElementById('f-image').value.trim() ||
+          document.getElementById('f-image').value.trim() === '/images/pens/jinhao-82-ivory.jpg') &&
+        editingGalleryImages.length > 0
+          ? editingGalleryImages[0]
+          : document.getElementById('f-image').value.trim(),
       video_url: document.getElementById('f-video').value.trim() || null,
       gallery_images: editingGalleryImages.slice(0, LIMIT_GALLERY),
       tagline: document.getElementById('f-tagline').value.trim(),
