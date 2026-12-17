@@ -71,6 +71,15 @@ function getDisplayCoverUrl(pen) {
   return resolveImgUrl(rawImg);
 }
 
+function formatPenDisplayName(pen) {
+  const base = `${pen?.brand || ''} ${pen?.model || ''}`.trim();
+  const color = String(pen?.color || '').trim();
+  if (color && !base.toLowerCase().includes(color.toLowerCase())) {
+    return `${base} ${color}`;
+  }
+  return base;
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   const session = await requireAuth({ requireSuperadmin: true });
   if (!session) return;
@@ -431,11 +440,11 @@ function renderPens() {
       row.className = `ps-list-row ${pen.active ? '' : 'inactive'}`;
       row.innerHTML = `
         <div class="ps-row-item">
-          <img src="${getDisplayCoverUrl(pen)}" alt="${pen.brand} ${pen.model}" class="ps-row-thumb">
+          <img src="${getDisplayCoverUrl(pen)}" alt="${formatPenDisplayName(pen)}" class="ps-row-thumb">
           <div class="ps-row-info">
-            <div class="ps-row-title">${pen.brand} ${pen.model}</div>
+            <div class="ps-row-title">${formatPenDisplayName(pen)}</div>
             <div class="ps-row-sub">
-              ${pen.edition} · ${pen.color} · Plumín: ${(pen.nib_sizes || []).join(', ')}${mediaBadges}
+              ${pen.edition} · Plumín: ${(pen.nib_sizes || []).join(', ')}${mediaBadges}
               ${pen.active ? '' : ' · <span style="color:#fca5a5;">Pausada</span>'}
             </div>
           </div>
@@ -496,7 +505,7 @@ function renderPens() {
             <span class="ps-pill">Stock: ${pen.stock}</span>
             ${pen.active ? '' : '<span class="ps-pill" style="color:#fca5a5;">Pausada</span>'}
           </div>
-          <h3 style="margin: 0.6rem 0 0.2rem; font-size: 1.15rem;">${pen.brand} ${pen.model}</h3>
+          <h3 style="margin: 0.6rem 0 0.2rem; font-size: 1.15rem;">${formatPenDisplayName(pen)}</h3>
           <p style="font-size: 0.85rem; color: #94a3b8; margin: 0;">${pen.edition}</p>
         </div>
         <div>
@@ -1145,7 +1154,7 @@ function openModal(pen) {
 
   editingPenId = pen ? pen.id : null;
   editingGalleryImages = Array.isArray(pen?.gallery_images) ? [...pen.gallery_images] : [];
-  title.textContent = pen ? `Editar: ${pen.brand} ${pen.model}` : 'Nueva Pluma';
+  title.textContent = pen ? `Editar: ${formatPenDisplayName(pen)}` : 'Nueva Pluma';
   btnDelete.style.display = pen ? 'inline-flex' : 'none';
   idInput.readOnly = Boolean(pen);
 
