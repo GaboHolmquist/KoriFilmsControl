@@ -282,7 +282,7 @@ function updateFilterCounts() {
 }
 
 function getFilteredPens() {
-  return allPens.filter((pen) => {
+  const filtered = allPens.filter((pen) => {
     if (currentFilter === 'primary' && !pen.show_primary_carousel) return false;
     if (currentFilter === 'secondary' && !pen.show_secondary_carousel) return false;
     if (currentFilter === 'feat-new' && pen.featured_section !== 'new') return false;
@@ -297,6 +297,18 @@ function getFilteredPens() {
     }
     return true;
   });
+
+  if (currentFilter === 'all') {
+    filtered.sort((a, b) => {
+      const nameCmp = formatPenDisplayName(a).localeCompare(formatPenDisplayName(b), 'es', {
+        sensitivity: 'base',
+        numeric: true,
+      });
+      return nameCmp !== 0 ? nameCmp : String(a.id || '').localeCompare(String(b.id || ''));
+    });
+  }
+
+  return filtered;
 }
 
 function validatePlacementLimits(candidatePen, excludeId = null) {
