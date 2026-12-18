@@ -4,6 +4,7 @@
 
 import { requireAuth } from './auth-guard.js';
 import { getDbClient } from './data-client.js';
+import { initPenStoreTextEditor } from './penstore-text-editor.js?v=1';
 
 const PENSTORE_ADMIN_API = 'https://quhgugcxkqrcoqnocdzm.supabase.co/functions/v1/admin-api';
 const PENSTORE_ANON_KEY = 'sb_publishable_9J_U24EBb7isw_sxnSN0bw_PWuGJ1Fe';
@@ -45,6 +46,17 @@ async function getAuthHeaders() {
     apikey: PENSTORE_ANON_KEY,
     Authorization: `Bearer ${token}`,
   };
+}
+
+async function apiFetch(query = '', options = {}) {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`${PENSTORE_ADMIN_API}${query}`, {
+    ...options,
+    headers: { ...headers, ...(options.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Error en la petición a PenStore');
+  return data;
 }
 
 function formatCLP(amount) {
@@ -99,14 +111,24 @@ function setupTabs() {
   const tabSettings = document.getElementById('tab-settings');
   const panelPens = document.getElementById('panel-pens');
   const panelOrders = document.getElementById('panel-orders');
+  const panelTexts = document.getElementById('panel-texts');
   const panelSettings = document.getElementById('panel-settings');
+  const btnOpenTextEditor = document.getElementById('btn-open-text-editor');
 
   const activateTab = (activeBtn, activePanel) => {
     [tabPens, tabOrders, tabSettings].forEach((b) => b && b.classList.remove('active'));
-    [panelPens, panelOrders, panelSettings].forEach((p) => p && p.classList.add('hidden'));
+    [panelPens, panelOrders, panelTexts, panelSettings].forEach((p) => p && p.classList.add('hidden'));
     if (activeBtn) activeBtn.classList.add('active');
     if (activePanel) activePanel.classList.remove('hidden');
   };
+
+  const textEditor = initPenStoreTextEditor({
+    apiFetch,
+    showToast,
+    onBack: () => {
+      activateTab(tabSettings, panelSettings);
+    },
+  });
 
   tabPens.addEventListener('click', () => {
     activateTab(tabPens, panelPens);
@@ -121,6 +143,13 @@ function setupTabs() {
     tabSettings.addEventListener('click', () => {
       activateTab(tabSettings, panelSettings);
       setupSettingsPanel();
+    });
+  }
+
+  if (btnOpenTextEditor && panelTexts) {
+    btnOpenTextEditor.addEventListener('click', async () => {
+      activateTab(tabSettings, panelTexts);
+      await textEditor?.open();
     });
   }
 }

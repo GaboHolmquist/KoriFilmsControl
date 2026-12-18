@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>PenStore.cl Admin — Kori Films Control</title>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https:; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https:; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self' https:; frame-src 'self' https://penstore.cl http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self'; form-action 'self';">
   <link rel="icon" type="image/png" sizes="32x32" href="../favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="512x512" href="../favicon.png">
   <link rel="stylesheet" href="../css/styles.css?v=3">
@@ -94,6 +94,28 @@
     .ps-toast { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 9999; padding: 0.75rem 1.15rem; border-radius: 12px; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(16, 185, 129, 0.45); color: #ecfdf5; font-size: 0.85rem; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,0.45); transition: opacity 0.25s, transform 0.25s; }
     .ps-toast.hidden { opacity: 0; pointer-events: none; transform: translateY(8px); }
 
+    /* Editor Híbrido de Textos Web */
+    .ps-hybrid-layout { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.15fr); gap: 1.25rem; align-items: start; }
+    .ps-hybrid-editor { min-width: 0; }
+    .ps-text-fields-list { display: flex; flex-direction: column; gap: 0.9rem; max-height: 74vh; overflow-y: auto; padding-right: 0.25rem; }
+    .ps-text-sec-card { background: rgba(18, 21, 30, 0.78); border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 1rem; display: flex; flex-direction: column; gap: 0.8rem; }
+    .ps-text-sec-header { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 0.88rem; color: #6ee7b7; border-bottom: 1px solid rgba(255,255,255,0.07); padding-bottom: 0.5rem; }
+    .ps-text-fields-grid { display: flex; flex-direction: column; gap: 0.7rem; }
+    .ps-text-focus-btn, .ps-text-reset-field { border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #cbd5e1; border-radius: 8px; padding: 0.2rem 0.5rem; font-size: 0.7rem; cursor: pointer; }
+    .ps-text-focus-btn:hover, .ps-text-reset-field:hover { border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7; }
+    .ps-hybrid-preview { position: sticky; top: 5rem; background: rgba(18, 21, 30, 0.88); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; }
+    .ps-preview-bar { display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; padding: 0.65rem 0.9rem; background: rgba(10, 13, 20, 0.9); border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .ps-preview-stage { width: 100%; height: 74vh; background: #0f172a; display: flex; justify-content: center; overflow: hidden; }
+    .ps-preview-stage iframe { width: 100%; height: 100%; border: none; background: #F6F2EA; transition: width 0.25s ease; }
+    .ps-preview-stage.is-mobile iframe { width: 390px; max-width: 100%; border-left: 1px solid rgba(255,255,255,0.12); border-right: 1px solid rgba(255,255,255,0.12); }
+
+    @media (max-width: 1040px) {
+      .ps-hybrid-layout { grid-template-columns: 1fr; }
+      .ps-hybrid-preview { position: static; }
+      .ps-preview-stage { height: 62vh; }
+      .ps-text-fields-list { max-height: none; }
+    }
+
     @media (max-width: 920px) {
       .ps-list-header { display: none; }
       .ps-list-row { grid-template-columns: 1fr; gap: 0.75rem; }
@@ -181,8 +203,19 @@
       <div id="orders-list" class="ps-orders-list"></div>
     </section>
 
+    <section id="panel-texts" class="hidden">
+      <div id="ps-texts-container"></div>
+    </section>
+
     <section id="panel-settings" class="hidden">
       <div id="ps-settings-container" class="ps-order-card" style="max-width: 600px;"></div>
+      <div class="ps-order-card" style="max-width: 600px; margin-top: 1rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap;">
+        <div>
+          <h3 style="margin: 0 0 0.25rem; font-size: 1rem; color: #f8fafc;">Editor de Textos de la Web</h3>
+          <p style="margin: 0; font-size: 0.8rem; color: #94a3b8;">Edita títulos, secciones y textos de PenStore.cl con vista previa en vivo antes de publicar.</p>
+        </div>
+        <button id="btn-open-text-editor" type="button" class="btn btn-primary btn-sm">✏️ Editor de texto</button>
+      </div>
     </section>
   </main>
 
@@ -344,6 +377,6 @@
   <div id="ps-toast" class="ps-toast hidden"></div>
 
   <script src="../js/compression-settings.js?v=1"></script>
-  <script type="module" src="../js/penstore-admin.js?v=12"></script>
+  <script type="module" src="../js/penstore-admin.js?v=15"></script>
 </body>
 </html>
