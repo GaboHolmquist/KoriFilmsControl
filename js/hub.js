@@ -4,6 +4,7 @@
 
 import { requireAuth } from './auth-guard.js';
 import {
+  getDbClient,
   getLocales,
   saveLocal,
   getUsuariosByLocal,
@@ -158,18 +159,19 @@ function renderLocalesList(locales) {
           <div class="local-title-row">
             <h3 class="local-name">Tito Pen Shop</h3>
             <span class="status-chip status-active">● Activo</span>
+            <span id="penstore-pending-badge" style="display:none; align-items:center; gap:5px; padding:2px 9px; border-radius:99px; background:rgba(239,68,68,0.18); border:1px solid rgba(239,68,68,0.55); color:#fca5a5; font-size:0.72rem; font-weight:700;"></span>
           </div>
           <p class="local-meta">Tienda de Plumas Fuente • penstore.cl</p>
         </div>
       </div>
     </div>
 
-    <div class="local-audit-balloon">
+    <div class="local-audit-balloon" id="penstore-audit-balloon">
       <div class="audit-balloon-header">
         <div class="audit-balloon-icon">🛒</div>
         <div class="audit-balloon-info">
           <span class="audit-balloon-tag">Ecommerce + Mercado Pago</span>
-          <p class="audit-balloon-text">Catálogo en vivo conectado a Supabase (<code>tito-pen-shop</code>) con control de stock, precios y pedidos.</p>
+          <p class="audit-balloon-text" id="penstore-balloon-text">Catálogo en vivo conectado a Supabase (<code>tito-pen-shop</code>) con control de stock, precios y pedidos.</p>
         </div>
       </div>
     </div>
@@ -188,6 +190,7 @@ function renderLocalesList(locales) {
     </div>
   `;
   container.appendChild(penCard);
+  loadPenStorePendingBadge();
 
   document.querySelectorAll('.btn-manage-users').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -581,3 +584,35 @@ document.addEventListener('touchend', (e) => {
   }
   lastTouchEndHub = now;
 }, false);
+
+async function loadPenStorePendingBadge() {
+  const badge = document.getElementById('penstore-pending-badge');
+  const balloonText = document.getElementById('penstore-balloon-text');
+  if (!badge) return;
+  try {
+    const client = getDbClient();
+    const { data: { session } } = await client.auth.getSession();
+    const token = session?.access_token;
+    if (!token) return;
+
+    const res = await fetch(
+      'https://quhgugcxkqrcoqnocdzm.supabase.co/functions/v1/admin-api?resource=pending_orders_count',
+      {
+        headers: {
+          apikey: 'sb_publishable_9J_U24EBb7isw_sxnSN0bw_PWuGJ1Fe',
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    const count = Number(data?.pendingPrepare) || 0;
+    if (count > 0) {
+      badge.innerHTML = `<span style="width:7px;height:7px;border-radius:50%;background:#ef4444;display:inline-block;box-shadow:0 0 8px #ef4444;"></span> ${count} ${count === 1 ? 'pedido nuevo' : 'pedidos nuevos'}`;
+      badge.style.display = 'inline-flex';
+      if (balloonText) {
+        balloonText.innerHTML = `<strong style="color:#fca5a5;">🔔 Tienes ${count} ${count === 1 ? 'pedido pagado por preparar' : 'pedidos pagados por preparar'}</strong>. Entra a Administrar Tienda para ver la dirección y envío.`;
+      }
+    }
+  } catch (_) {}
+}
