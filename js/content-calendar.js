@@ -1116,6 +1116,7 @@
   }
 
   function setDayMarker(localId, dateStr, color) {
+    pushUndoSnapshot('Cambio de color en día');
     const all = getAllDayMarkers();
     if (!all[localId]) all[localId] = {};
     if (!color || color === 'none') {
@@ -1282,7 +1283,75 @@
     return cleanPost;
   }
 
+  const UNDO_STACK_KEY = 'kfc_calendar_undo_stack';
+
+  function getUndoStack() {
+    try {
+      const raw = sessionStorage.getItem(UNDO_STACK_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveUndoStack(stack) {
+    try {
+      sessionStorage.setItem(UNDO_STACK_KEY, JSON.stringify(stack.slice(-10)));
+    } catch (_) {}
+    updateUndoButtonUI();
+  }
+
+  function pushUndoSnapshot(label = 'Último cambio') {
+    const stack = getUndoStack();
+    stack.push({
+      label,
+      ts: Date.now(),
+      postsRaw: localStorage.getItem(STORAGE_KEY) || '[]',
+      markersRaw: localStorage.getItem(DAY_MARKERS_STORAGE_KEY) || '{}',
+      deletedIdsRaw: localStorage.getItem('kfc_deleted_post_ids') || '[]',
+    });
+    saveUndoStack(stack);
+  }
+
+  function updateUndoButtonUI() {
+    const btn = document.getElementById('btn-undo-calendar');
+    if (!btn) return;
+    const stack = getUndoStack();
+    if (stack.length > 0) {
+      const last = stack[stack.length - 1];
+      btn.style.display = 'inline-flex';
+      btn.disabled = false;
+      btn.title = `Deshacer: ${last.label}`;
+    } else {
+      btn.style.display = 'none';
+      btn.disabled = true;
+    }
+  }
+
+  function undoLastCalendarChange() {
+    const stack = getUndoStack();
+    if (stack.length === 0) return;
+    const snap = stack.pop();
+    try {
+      localStorage.setItem(STORAGE_KEY, snap.postsRaw || '[]');
+      localStorage.setItem(DAY_MARKERS_STORAGE_KEY, snap.markersRaw || '{}');
+      localStorage.setItem('kfc_deleted_post_ids', snap.deletedIdsRaw || '[]');
+    } catch (e) {
+      console.error('Error restaurando snapshot:', e);
+      return;
+    }
+    saveUndoStack(stack);
+    renderCalendar();
+    try {
+      syncCalendarCloud('push', true);
+    } catch (_) {}
+    if (typeof showCalendarToast === 'function') {
+      showCalendarToast(`↩️ Cambio deshecho (${snap.label})`, 'success');
+    }
+  }
+
   function savePost(postData) {
+    pushUndoSnapshot(postData && postData.id ? 'Guardar/editar post' : 'Guardar post');
     if (postData && postData.archivos && Array.isArray(postData.archivos)) {
       postData.archivos.forEach(a => {
         if (a.id && a.url && a.url.startsWith('blob:')) {
@@ -1330,14 +1399,9 @@
   }
 
   function deletePost(postId) {
+    pushUndoSnapshot('Eliminar post');
     markPostAsDeleted(postId);
     let all = getAllPosts();
-    const postToDelete = all.find(p => p.id === postId);
-    if (postToDelete && postToDelete.archivos) {
-      postToDelete.archivos.forEach(a => {
-        if (a.id) deleteMediaBlob(a.id);
-      });
-    }
     all = all.filter(p => p.id !== postId);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(all.map(sanitizePostForLocalStorage)));
@@ -1372,6 +1436,10 @@
             </div>
 
             <div class="calendar-header-actions">
+              <button type="button" id="btn-undo-calendar" class="cal-act-btn btn-sync" style="display:none; background:rgba(245, 158, 11, 0.16); border-color:rgba(245, 158, 11, 0.45); color:#fcd34d;" title="Deshacer último cambio">
+                <span>↩️</span>
+                <span class="btn-text">Deshacer</span>
+              </button>
               <button type="button" id="btn-sync-cloud" class="cal-act-btn btn-sync" title="Sincronizar publicaciones entre dispositivos (Web y Móvil)">
                 <span id="sync-icon">☁️</span>
                 <span class="btn-text">Sincronizar</span>
@@ -1659,6 +1727,13 @@
     if (btnCloseCal) {
       btnCloseCal.addEventListener('click', closeCalendar);
     }
+
+    // Deshacer último cambio
+    const btnUndo = document.getElementById('btn-undo-calendar');
+    if (btnUndo) {
+      btnUndo.addEventListener('click', undoLastCalendarChange);
+    }
+    updateUndoButtonUI();
 
     // Sincronización en la Nube Web <-> Teléfono
     const btnSyncCloud = document.getElementById('btn-sync-cloud');
