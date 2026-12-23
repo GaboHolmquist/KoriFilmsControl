@@ -148,7 +148,8 @@
         <h1 class="page-title"><span>Administración de PenStore.cl</span></h1>
         <p class="page-subtitle">Modifica productos, precios, stock, plumines, fotos, videos y revisa los pedidos de Mercado Pago en tiempo real.</p>
       </div>
-      <div class="header-action-group">
+      <div class="header-action-group" style="display:flex; gap:0.65rem; flex-wrap:wrap;">
+        <button id="btn-nib-stock" type="button" class="btn btn-outline">✒️ Stock Plumines</button>
         <button id="btn-new-pen" class="btn btn-primary">+ Nueva Pluma</button>
       </div>
     </div>
@@ -374,9 +375,25 @@
     </div>
   </div>
 
+  <!-- MODAL STOCK PLUMINES & REPUESTOS -->
+  <div id="nib-stock-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window" style="max-width: 540px; max-height: 88vh; overflow-y: auto;">
+      <div class="modal-header">
+        <h3 class="modal-title">✒️ Control de Stock — Plumines y Repuestos</h3>
+        <button id="close-nib-stock-modal" class="modal-close-btn" type="button" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:0.85rem;">
+        <p style="margin:0; font-size:0.82rem; color:#94a3b8;">
+          Ajusta el stock disponible en vivo de los plumines (F / M) y repuestos compartidos entre plumas.
+        </p>
+        <div id="nib-stock-list" style="display:flex; flex-direction:column; gap:0.65rem;"></div>
+      </div>
+    </div>
+  </div>
+
   <div id="ps-toast" class="ps-toast hidden"></div>
 
   <script src="../js/compression-settings.js?v=1"></script>
-  <script type="module" src="../js/penstore-admin.js?v=15"></script>
+  <script type="module" src="../js/penstore-admin.js?v=16"></script>
 </body>
 </html>

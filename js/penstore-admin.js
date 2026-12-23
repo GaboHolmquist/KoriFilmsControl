@@ -102,6 +102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupTabs();
   setupToolbar();
   setupModal();
+  setupNibStockModal();
   await loadPens();
 });
 
@@ -417,6 +418,32 @@ function bindPenActionEvents(container) {
     });
   });
 
+  container.querySelectorAll('.btn-toggle-soldout').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const pen = allPens.find((p) => p.id === btn.dataset.id);
+      if (!pen) return;
+      const isSoldOut = (pen.stock ?? 0) <= 0;
+      if (!isSoldOut) {
+        await quickUpdatePen(
+          pen.id,
+          { stock: 0, active: true },
+          `${pen.brand} ${pen.model} marcada como Agotada en la web ✓`,
+          btn
+        );
+      } else {
+        const input = window.prompt(`¿Cuántas unidades de "${formatPenDisplayName(pen)}" hay disponibles?`, '1');
+        if (input === null) return;
+        const qty = Math.max(1, parseInt(input, 10) || 1);
+        await quickUpdatePen(
+          pen.id,
+          { stock: qty, active: true },
+          `${pen.brand} ${pen.model} repuesta (${qty} en stock) ✓`,
+          btn
+        );
+      }
+    });
+  });
+
   container.querySelectorAll('.btn-toggle-primary').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const pen = allPens.find((p) => p.id === btn.dataset.id);
@@ -542,13 +569,18 @@ function renderPens() {
         </div>
         <div class="ps-row-meta">
           <span class="ps-price">${formatCLP(pen.price_clp)}</span>
-          <span style="font-size:0.78rem; color:#94a3b8;">Stock: ${pen.stock}</span>
+          <span style="font-size:0.78rem; color:${(pen.stock ?? 0) <= 0 ? '#fca5a5; font-weight:700;' : '#94a3b8;'}">
+            ${(pen.stock ?? 0) <= 0 ? 'Agotado (0)' : `Stock: ${pen.stock}`}
+          </span>
         </div>
         <div class="ps-row-placements">
           ${renderPlacementButtonsHTML(pen)}
         </div>
         <div class="ps-row-actions">
           <button type="button" class="btn btn-sm btn-primary btn-edit-pen" data-id="${pen.id}">Editar</button>
+          <button type="button" class="btn btn-sm btn-outline btn-toggle-soldout" data-id="${pen.id}" style="${(pen.stock ?? 0) <= 0 ? 'background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.5);color:#fca5a5;' : ''}">
+            ${(pen.stock ?? 0) <= 0 ? '✓ Reponer' : 'Agotado'}
+          </button>
           <button type="button" class="btn btn-sm btn-outline btn-toggle-pen" data-id="${pen.id}">
             ${pen.active ? 'Pausar' : 'Activar'}
           </button>
@@ -593,7 +625,9 @@ function renderPens() {
           <div class="ps-badge-row">
             <span class="ps-pill ps-pill-gold">${pen.condition === 'new' ? 'Nueva' : pen.condition === 'vintage' ? 'Vintage' : 'Segunda Mano'}</span>
             <span class="ps-pill">${pen.color}</span>
-            <span class="ps-pill">Stock: ${pen.stock}</span>
+            ${(pen.stock ?? 0) <= 0
+              ? '<span class="ps-pill" style="background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(239,68,68,0.4);">Agotado</span>'
+              : `<span class="ps-pill">Stock: ${pen.stock}</span>`}
             ${pen.active ? '' : '<span class="ps-pill" style="color:#fca5a5;">Pausada</span>'}
           </div>
           <h3 style="margin: 0.6rem 0 0.2rem; font-size: 1.15rem;">${formatPenDisplayName(pen)}</h3>
@@ -609,6 +643,9 @@ function renderPens() {
           </div>
           <div class="ps-actions">
             <button type="button" class="btn btn-sm btn-primary btn-edit-pen" data-id="${pen.id}" style="flex:1;">Editar</button>
+            <button type="button" class="btn btn-sm btn-outline btn-toggle-soldout" data-id="${pen.id}" style="${(pen.stock ?? 0) <= 0 ? 'background:rgba(239,68,68,0.18);border-color:rgba(239,68,68,0.5);color:#fca5a5;' : ''}">
+              ${(pen.stock ?? 0) <= 0 ? '✓ Reponer' : 'Agotado'}
+            </button>
             <button type="button" class="btn btn-sm btn-outline btn-toggle-pen" data-id="${pen.id}">
               ${pen.active ? 'Pausar' : 'Activar'}
             </button>
@@ -1315,4 +1352,101 @@ function openModal(pen) {
   renderGalleryThumbs();
   lockBackgroundScroll();
   modal.classList.remove('hidden');
+}
+
+function setupNibStockModal() {
+  const btnOpen = document.getElementById('btn-nib-stock');
+  const modal = document.getElementById('nib-stock-modal');
+  const btnClose = document.getElementById('close-nib-stock-modal');
+  const listEl = document.getElementById('nib-stock-list');
+  if (!btnOpen || !modal || !listEl) return;
+
+  const closeModal = () => {
+    modal.classList.add('hidden');
+    unlockBackgroundScroll();
+  };
+
+  btnClose?.addEventListener('click', closeModal);
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) closeModal();
+  });
+
+  async function loadAndRenderNibs() {
+    listEl.innerHTML = '<p class="text-muted" style="margin:0;">Cargando stock de plumines...</p>';
+    try {
+      const data = await apiFetch('?resource=nib_inventory');
+      const nibs = data.nibs || [];
+      if (nibs.length === 0) {
+        listEl.innerHTML = '<p class="text-muted" style="margin:0;">No hay registros en nib_inventory.</p>';
+        return;
+      }
+
+      const groupLabels = {
+        'jinhao-82': 'Plumines Jinhao 82',
+        'repuesto-d1': 'Repuestos D1 (Colores)',
+      };
+
+      listEl.innerHTML = nibs
+        .map((n) => {
+          const groupTitle = groupLabels[n.group_key] || n.group_key;
+          return `
+            <div class="ps-order-card" style="padding:0.8rem 1rem; display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+              <div>
+                <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:#94a3b8;">${groupTitle}</div>
+                <div style="font-size:1rem; font-weight:700; color:#f8fafc;">Plumín / Variante: <span style="color:#6ee7b7;">${n.nib_size}</span></div>
+              </div>
+              <div style="display:flex; align-items:center; gap:0.45rem;">
+                <button type="button" class="btn btn-sm btn-outline btn-nib-step" data-id="${n.id}" data-delta="-1" style="padding:0.3rem 0.65rem;">−</button>
+                <input type="number" min="0" class="form-input nib-stock-input" data-id="${n.id}" value="${n.stock ?? 0}" style="width:72px; text-align:center; padding:0.3rem 0.4rem;">
+                <button type="button" class="btn btn-sm btn-outline btn-nib-step" data-id="${n.id}" data-delta="1" style="padding:0.3rem 0.65rem;">+</button>
+                <button type="button" class="btn btn-sm btn-primary btn-nib-save" data-id="${n.id}">Guardar</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      listEl.querySelectorAll('.btn-nib-step').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.id;
+          const delta = Number(btn.dataset.delta);
+          const input = listEl.querySelector(`.nib-stock-input[data-id="${id}"]`);
+          if (!input) return;
+          const next = Math.max(0, (parseInt(input.value, 10) || 0) + delta);
+          input.value = String(next);
+        });
+      });
+
+      listEl.querySelectorAll('.btn-nib-save').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = btn.dataset.id;
+          const input = listEl.querySelector(`.nib-stock-input[data-id="${id}"]`);
+          const stock = Math.max(0, parseInt(input?.value, 10) || 0);
+          btn.disabled = true;
+          const prevText = btn.textContent;
+          btn.textContent = '...';
+          try {
+            await apiFetch('', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'update_nib_stock', id, stock }),
+            });
+            showToast(`✓ Stock actualizado (${id}: ${stock})`);
+          } catch (err) {
+            alert(err.message);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = prevText;
+          }
+        });
+      });
+    } catch (err) {
+      listEl.innerHTML = `<p style="color:#fca5a5; margin:0;">Error: ${err.message}</p>`;
+    }
+  }
+
+  btnOpen.addEventListener('click', async () => {
+    lockBackgroundScroll();
+    modal.classList.remove('hidden');
+    await loadAndRenderNibs();
+  });
 }
